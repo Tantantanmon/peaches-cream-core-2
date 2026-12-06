@@ -1,0 +1,433 @@
+// index.js — Peaches & Cream Core v4.0
+const MODULE_NAME  = 'peaches-cream-core';
+const DATA_VERSION = '4.0';
+
+function ctx() { return SillyTavern.getContext(); }
+function getCharKey() {
+  try {
+    const c = ctx();
+    const avatar = c?.characters?.[c?.characterId]?.avatar?.replace(/\.[^/.]+$/, '')
+                || c?.characters?.[c?.characterId]?.filename?.replace(/\.[^/.]+$/, '');
+    const name = c?.name2 || c?.characters?.[c?.characterId]?.name || 'default';
+    return (avatar ? `${name}_${avatar}` : name).replace(/[^a-zA-Z0-9가-힣]/g, '_');
+  } catch(e) { return 'default'; }
+}
+
+const defaultCharData = {charBody:'', charErogenous:'', charPreferences:'', directives:[]};
+const defaultGlobalConfig = {
+  toolbarEnabled:false, customModes:[],
+  customTags:{}, deletedTags:{}, deletedGroups:[], customGroups:[],
+  favoriteTags:[], tbGroupOrder:[], recentCombos:[], savedCombos:[],
+  sfwCustomTags:{}, sfwDeletedTags:{}, sfwDeletedGroups:[], sfwCustomGroups:[],
+  sfwFavoriteTags:[], sfwGroupOrder:[], sfwRecentCombos:[], sfwSavedCombos:[],
+};
+// ═══════════════════════════════════════════
+// STORE
+// ═══════════════════════════════════════════
+function getStore() {
+  const {extensionSettings}=ctx();
+  const s=extensionSettings[MODULE_NAME] ||= {};
+  s.config ||= {}; s.chars ||= {}; s.personas ||= {};
+  for (const [k,v] of Object.entries(defaultGlobalConfig)) if(s.config[k]===undefined) s.config[k]=structuredClone(v);
+  s.version=DATA_VERSION;
+  for(const k of ['maxTokens','condomState','soundMode','sceneMode','favoriteTabEnabled','sfwFavoriteTabEnabled']) delete s.config[k];
+  return s;
+}
+function getCharStore(){
+  const s=getStore(), key=getCharKey(), d=s.chars[key] ||= {};
+  for(const [k,v] of Object.entries(defaultCharData)) if(d[k]===undefined) d[k]=structuredClone(v);
+  if(d.charMarks){d.charBody=[d.charBody,d.charMarks].filter(Boolean).join('\n'); delete d.charMarks;}
+  if(d.directiveText){d.directives.push({id:uid(),text:d.directiveText,active:!!d.directiveEnabled});}
+  delete d.directiveText; delete d.directiveEnabled;
+  return d;
+}
+function getPersonaKey(){
+  const c=ctx(), p=c.powerUserSettings || {};
+  return String(p.avatar_current || c.userAvatar || p.persona_id || c.name1 || 'default');
+}
+function getPersonaStore(){
+  const s=getStore(), key=getPersonaKey(), d=s.personas[key] ||= {body:'',privateDetails:''};
+  const old=getCharStore();
+  if(!d.migrated && !d.body && (old.userBody||old.userMarks)) d.body=[old.userBody,old.userMarks].filter(Boolean).join('\n');
+  if(!d.migrated && !d.privateDetails && old.userErogenous) d.privateDetails=old.userErogenous;
+  d.migrated=true;
+  // Keep legacy user fields in character settings to avoid losing conflicting profiles.
+  return d;
+}
+function uid(){return globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2);}
+function saveStore(){ctx().saveSettingsDebounced();}
+const activeModes=new Set();
+// ═══════════════════════════════════════════
+// 프롬프트 빌더
+// ═══════════════════════════════════════════
+function refreshPrompt(){
+  try {
+    const {setExtensionPrompt}=ctx(), ch=getCharStore(), u=getPersonaStore(), enabled=getStore().config.toolbarEnabled;
+    const facts=[u.body&&'User appearance: '+u.body,ch.charBody&&'Character appearance: '+ch.charBody].filter(Boolean);
+    setExtensionPrompt(MODULE_NAME,facts.length?'[Profile]\nTreat these as background facts. Maintain consistency; mention details only when naturally relevant. Never redirect a scene merely to mention them.\n'+facts.join('\n'):'',3,0);
+    const privateFacts=enabled&&isNsfw()?[u.privateDetails&&'User: '+u.privateDetails,ch.charErogenous&&'Character: '+ch.charErogenous,ch.charPreferences&&'Character preferences and boundaries: '+ch.charPreferences].filter(Boolean):[];
+    setExtensionPrompt(MODULE_NAME+'_sex',privateFacts.length?'[Contextual private profile]\nReference these details only when relevant to the existing scene. Do not initiate or redirect the scene because of this profile.\n'+privateFacts.join('\n'):'',1,0);
+    const modes=enabled?getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>m.prompt).filter(Boolean):[];
+    setExtensionPrompt(MODULE_NAME+'_custom',modes.join('\n\n'),1,0);
+    const ds=enabled?ch.directives.filter(d=>d.active).map(d=>d.text):[];
+    setExtensionPrompt(MODULE_NAME+'_directive',ds.join('\n'),1,0);
+    // Clear prompt keys retired from earlier releases.
+    for(const key of ['_sound','_scene']) setExtensionPrompt(MODULE_NAME+key,'',1,0);
+  }catch(e){console.warn('[PC] prompt refresh',e);}
+}
+function getCurrentCharName(){return ctx().name2 || '{{char}}';}
+function getCurrentUserName(){return ctx().name1 || '{{user}}';}
+function html(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// ═══════════════════════════════════════════
+// 툴바 데이터
+// ═══════════════════════════════════════════
+const TOOLBAR_ID = 'pc-nsfw-toolbar';
+
+// NSFW 고정 그룹/태그
+const NSFW_FIXED_TAGS = {
+  sfw:      ['Kiss','Hug','Cuddle','Head Pat','Back Hug','Forehead Kiss','Pout','Whisper in Ear'],
+  mood:     ['Romantic','Dominant','Bed','Wall','Angry'],
+  foreplay: ['Kissing','Fingering','Blowjob','Cunnilingus'],
+  position: ['Missionary','Doggy','Cowgirl','Standing'],
+  action:   ['Slow','Fast','Rough','Penetrate','Continue'],
+  finish:   ['Internal','External','On Body'],
+  orgasm:   ['Squirt','Scream'],
+  fetish:   ['Tie','Blindfold','Choke','Spank','Hair Pull'],
+};
+const NSFW_DEFAULT_GROUPS = [
+  {id:'sfw',label:'SFW'},{id:'mood',label:'Mood & Place'},
+  {id:'foreplay',label:'Foreplay'},{id:'position',label:'Position'},
+  {id:'action',label:'Action'},{id:'finish',label:'Finish'},
+  {id:'orgasm',label:'Orgasm'},{id:'fetish',label:'Fetish'},
+];
+
+// SFW 고정 그룹 (태그 없음)
+const SFW_FIXED_TAGS = { daily:[], emotion:[], physical:[] };
+const SFW_DEFAULT_GROUPS = [
+  {id:'daily',label:'Daily'},
+  {id:'emotion',label:'Emotion'},
+  {id:'physical',label:'Physical'},
+];
+
+const ROLE_OPTIONS=[{id:'c2u',label:'캐릭터 → 유저'},{id:'u2c',label:'유저 → 캐릭터'},{id:'c',label:'캐릭터'},{id:'u',label:'유저'},{id:'both',label:'쌍방'},{id:'none',label:'없음'}];
+let tbMode='sfw', tbCollapsed=false, tbActiveGroup='daily', tbSelected=[], applying=false;
+const ICONS={
+ peach:'<path d="M12 7C6 2 1.5 9 4 15.5C5.5 20 10 22 12 19.5C14 22 18.5 20 20 15.5C22.5 9 18 2 12 7ZM12 7C9 10 9 15 12 19.5M12 7C11 4 12 2 13 1.5M12 5C14 1 18 1 19 2C18 5 15 6 12 5Z"/>',
+ cloud:'<path d="M5 18a4 4 0 1 1 .5-8 6 6 0 0 1 11-2 5 5 0 0 1 1.5 10Z"/>',
+ heart:'<path d="M20.8 5.8c-2.3-2.3-6-1.8-8.8 1.4C9.2 4 5.5 3.5 3.2 5.8c-2.5 2.5-1.5 6.2 1 8.7L12 22l7.8-7.5c2.5-2.5 3.5-6.2 1-8.7Z"/>',
+ flame:'<path d="M12 3c2 5 7 7 7 13a7 7 0 0 1-14 0c0-4 2-7 4-9 0 4 2 5 3 6 2-4 1-7 0-10Z"/>',
+ moon:'<path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/>',
+ feather:'<path d="M3 21 17 7M7 17C2 7 13 1 21 3c2 8-4 19-14 14ZM10 14h7"/>',
+ star:'<path d="m12 3 3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1Z"/>',
+ sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
+ leaf:'<path d="M5 19C1 7 10 3 21 3c0 11-4 20-16 16Zm0 0L16 8"/>',
+ eye:'<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+ book:'<path d="M12 5C8 3 4 3 2 4v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-2-1-6-1-10 1Zm0 0v16"/>',
+ zap:'<path d="m13 2-9 12h7l-1 8 10-12h-8Z"/>',
+ settings:'<circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M19 5l-2 2M7 17l-2 2"/>',
+ down:'<path d="m6 9 6 6 6-6"/>',up:'<path d="m6 15 6-6 6 6"/>',x:'<path d="m6 6 12 12M18 6 6 18"/>',check:'<path d="m4 12 5 5 11-11"/>',
+ pin:'<path d="m15 3 6 6-4 1-4 4-1 4-6-6 4-1 4-4ZM9 15l-6 6"/>',
+ reset:'<path d="M3 11a9 9 0 1 1 3 7M3 4v7h7"/>',
+ arrow:'<path d="M3 12h18m-6-6 6 6-6 6"/>',minus:'<path d="M5 12h14"/>',
+ history:'<path d="M3 11a9 9 0 1 1 3 7M3 4v7h7m2-4v5l3 2"/>',
+ user:'<circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/>',
+};
+function icon(name,size=16,fill=false){return '<svg aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(fill?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[name]||ICONS.star)+'</svg>';}
+function roleIcon(id){const f=()=>icon('heart',11,true), h=()=>icon('heart',11), a=()=>icon('arrow',10);return ({c2u:f()+a()+h(),u2c:h()+a()+f(),c:f(),u:h(),both:f()+h(),none:icon('minus',11)})[id]||icon('minus',11);}
+// ── 모드별 데이터 접근 헬퍼 ──
+function isNsfw() { return tbMode === 'nsfw'; }
+function getFixedTags(groupId) { return isNsfw() ? (NSFW_FIXED_TAGS[groupId]||[]) : (SFW_FIXED_TAGS[groupId]||[]); }
+function getDefaultGroups()    { return isNsfw() ? NSFW_DEFAULT_GROUPS : SFW_DEFAULT_GROUPS; }
+
+function getVisibleGroups() {
+  const store  = getStore();
+  const order  = isNsfw() ? (store.config.tbGroupOrder||[])    : (store.config.sfwGroupOrder||[]);
+  const dg     = isNsfw() ? (store.config.deletedGroups||[])   : (store.config.sfwDeletedGroups||[]);
+  const cg     = isNsfw() ? (store.config.customGroups||[])    : (store.config.sfwCustomGroups||[]);
+  const defaults = getDefaultGroups().filter(g => !dg.includes(g.id));
+  const all    = [...defaults, ...cg];
+  if (!order.length) return all;
+  return [...order.map(id => all.find(g => g.id===id)).filter(Boolean), ...all.filter(g => !order.includes(g.id))];
+}
+
+function getVisibleTags(groupId) {
+  const store     = getStore();
+  const isDefault = getDefaultGroups().some(g => g.id===groupId);
+  const fixed     = getFixedTags(groupId);
+  const deleted   = isNsfw() ? (store.config.deletedTags?.[groupId]||[])    : (store.config.sfwDeletedTags?.[groupId]||[]);
+  const custom    = isNsfw() ? (store.config.customTags?.[groupId]||[])     : (store.config.sfwCustomTags?.[groupId]||[]);
+  const cg        = isNsfw() ? (store.config.customGroups||[]).find(g => g.id===groupId) : (store.config.sfwCustomGroups||[]).find(g => g.id===groupId);
+  const base      = isDefault ? fixed.filter(t => !deleted.includes(t)) : (cg?.tags||[]);
+  return [...base, ...custom];
+}
+
+function getRecentCombos() { const s=getStore(); return isNsfw() ? (s.config.recentCombos||[]) : (s.config.sfwRecentCombos||[]); }
+function getSavedCombos()  { const s=getStore(); return isNsfw() ? (s.config.savedCombos||[])  : (s.config.sfwSavedCombos||[]); }
+function getFavTags()      { const s=getStore(); return isNsfw() ? (s.config.favoriteTags||[])  : (s.config.sfwFavoriteTags||[]); }
+
+function pushRecentCombo(combo) {
+  const s = getStore();
+  if (isNsfw()) { s.config.recentCombos.unshift(combo); s.config.recentCombos = s.config.recentCombos.slice(0,3); }
+  else          { s.config.sfwRecentCombos.unshift(combo); s.config.sfwRecentCombos = s.config.sfwRecentCombos.slice(0,3); }
+}
+function pushSavedCombo(combo) {
+  const s = getStore();
+  if (isNsfw()) { if (!s.config.savedCombos.some(c => JSON.stringify(c)===JSON.stringify(combo))) s.config.savedCombos.unshift(combo); }
+  else          { if (!s.config.sfwSavedCombos.some(c => JSON.stringify(c)===JSON.stringify(combo))) s.config.sfwSavedCombos.unshift(combo); }
+}
+
+// ═══════════════════════════════════════════
+// CSS 주입
+// ═══════════════════════════════════════════
+function injectToolbarStyle(){
+ if(document.getElementById('pc-tb-style'))return;
+ const l=document.createElement('link');l.id='pc-tb-style';l.rel='stylesheet';l.href='scripts/extensions/third-party/'+MODULE_NAME+'/toolbar.css';document.head.appendChild(l);
+}
+// ═══════════════════════════════════════════
+// 툴바 HTML 빌드
+// ═══════════════════════════════════════════
+function buildToolbarHTML(){
+ const st=getStore(), gs=getVisibleGroups();
+ if(!gs.some(g=>g.id===tbActiveGroup)&&!['__recent__','__fav__'].includes(tbActiveGroup))tbActiveGroup=gs[0]?.id||'__recent__';
+ const modes=st.config.customModes.filter(m=>m.scope==='both'||m.scope===tbMode).slice(0,4);
+ const btn=(ic,fn,label,extra='')=>'<button type="button" class="pc-tb-icon-btn '+extra+'" title="'+html(label)+'" aria-label="'+html(label)+'" onclick="'+fn+'">'+icon(ic)+'</button>';
+ const tabs=[{id:'__recent__',label:icon('history',13)},{id:'__fav__',label:icon('star',13)},...gs.map(g=>({id:g.id,label:html(g.label)}))].map(g=>'<button type="button" class="pc-tb-tab'+(g.id===tbActiveGroup?' active':'')+'" data-gid="'+html(g.id)+'">'+g.label+'</button>').join('');
+ return '<div id="'+TOOLBAR_ID+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('settings','pcOpenHub()','Settings')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" placeholder="Instruction..." autocomplete="off">'+btn('pin','pcToggleDirective()','Directives',getCharStore().directives.some(d=>d.active)?'active':'')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
+}
+window.pcToggleMode=()=>{tbMode=isNsfw()?'sfw':'nsfw';tbSelected=[];tbActiveGroup=getVisibleGroups()[0]?.id||'__recent__';refreshPrompt();renderToolbar();};
+window.pcOpenHub=()=>openMainHub();
+// ── 최근/즐겨찾기 패널 ──
+function renderComboPane(type) {
+  const area = document.getElementById('pc-tb-tag-area');
+  if (!area) return;
+  const list = type==='__recent__' ? getRecentCombos() : getSavedCombos();
+  area.innerHTML = '';
+  area.style.display = 'block';
+
+  if (!list.length) {
+    const empty = document.createElement('div');
+    empty.className='pc-tb-empty';
+    empty.textContent = type==='__recent__' ? 'Apply한 조합이 없어요' : '저장된 조합이 없어요';
+    area.appendChild(empty); return;
+  }
+
+  list.forEach((combo, i) => {
+    const card = document.createElement('div');
+    card.className='pc-tb-combo-card';
+    card.onclick = (e) => {
+      if (e.target.classList.contains('pc-tb-combo-star')||e.target.classList.contains('pc-tb-combo-x')) return;
+      tbSelected = combo.tags.map(t => ({...t}));
+      const inputEl = document.getElementById('pc-tb-input');
+      if (inputEl) inputEl.value = combo.inputText||'';
+      renderToolbarTags(); renderToolbarSelected();
+    };
+    const tagsWrap = document.createElement('div');
+    tagsWrap.className='pc-tb-combo-tags';
+    combo.tags.forEach(t => {
+      const chip = document.createElement('span');
+      chip.className='pc-tb-combo-chip'; chip.innerHTML=html(t.tag)+' '+roleIcon(t.role);
+      tagsWrap.appendChild(chip);
+    });
+    if (combo.inputText) {
+      const txt = document.createElement('span');
+      txt.className='pc-tb-combo-text'; txt.textContent=`"${combo.inputText}"`;
+      tagsWrap.appendChild(txt);
+    }
+    const starBtn = document.createElement('button');
+    starBtn.className='pc-tb-combo-star'+(type==='__fav__'?' on':'');
+    starBtn.textContent = type==='__fav__'?'★':'☆';
+    starBtn.onclick = (e) => {
+      e.stopPropagation();
+      if (type==='__recent__') { pushSavedCombo({...combo}); saveStore(); starBtn.textContent='★'; starBtn.classList.add('on'); }
+    };
+    const xBtn = document.createElement('button');
+    xBtn.className='pc-tb-combo-x'; xBtn.textContent='×';
+    xBtn.onclick = (e) => {
+      e.stopPropagation();
+      const s = getStore();
+      if (type==='__recent__') { if(isNsfw()) s.config.recentCombos.splice(i,1); else s.config.sfwRecentCombos.splice(i,1); }
+      else                     { if(isNsfw()) s.config.savedCombos.splice(i,1);  else s.config.sfwSavedCombos.splice(i,1); }
+      saveStore(); renderComboPane(type);
+    };
+    card.appendChild(tagsWrap); card.appendChild(starBtn); card.appendChild(xBtn);
+    area.appendChild(card);
+  });
+}
+
+function renderFavPane() {
+  const area = document.getElementById('pc-tb-tag-area');
+  if (!area) return;
+  area.innerHTML = '';
+  area.style.display = 'flex';
+  const store = getStore();
+  const savedCombos = getSavedCombos();
+  const favTags     = getFavTags();
+
+  if (savedCombos.length) {
+    const sec = document.createElement('div'); sec.className='pc-tb-section-label'; sec.textContent='저장된 조합'; area.appendChild(sec);
+    savedCombos.forEach((combo,i) => {
+      const card = document.createElement('div'); card.className='pc-tb-combo-card';
+      card.onclick = (e) => {
+        if (e.target.classList.contains('pc-tb-combo-x')) return;
+        tbSelected = combo.tags.map(t=>({...t}));
+        const inputEl=document.getElementById('pc-tb-input'); if(inputEl) inputEl.value=combo.inputText||'';
+        renderToolbarTags(); renderToolbarSelected();
+      };
+      const tagsWrap = document.createElement('div'); tagsWrap.className='pc-tb-combo-tags';
+      combo.tags.forEach(t=>{ const chip=document.createElement('span'); chip.className='pc-tb-combo-chip'; chip.innerHTML=html(t.tag)+' '+roleIcon(t.role); tagsWrap.appendChild(chip); });
+      if (combo.inputText) { const txt=document.createElement('span'); txt.className='pc-tb-combo-text'; txt.textContent=`"${combo.inputText}"`; tagsWrap.appendChild(txt); }
+      const xBtn=document.createElement('button'); xBtn.className='pc-tb-combo-x'; xBtn.textContent='×';
+      xBtn.onclick=(e)=>{ e.stopPropagation(); if(isNsfw()) store.config.savedCombos.splice(i,1); else store.config.sfwSavedCombos.splice(i,1); saveStore(); renderFavPane(); };
+      card.appendChild(tagsWrap); card.appendChild(xBtn); area.appendChild(card);
+    });
+  }
+
+  if (favTags.length) {
+    const sec2=document.createElement('div'); sec2.className='pc-tb-section-label'; sec2.textContent='개별 태그'; area.appendChild(sec2);
+    const wrap=document.createElement('div'); wrap.style.cssText='display:flex;flex-wrap:wrap;gap:7px;';
+    favTags.forEach((tag,i) => {
+      const el=document.createElement('div'); el.className='pc-tb-tag fav-tag'+(tbSelected.some(x=>x.tag===tag&&x.group==='__fav__')?' active':'');
+      const lb=document.createElement('span'); lb.textContent=tag;
+      const xBtn=document.createElement('span'); xBtn.className='pc-tb-tag-x'; xBtn.textContent='×';
+      xBtn.onclick=(e)=>{ e.stopPropagation(); if(isNsfw()) store.config.favoriteTags.splice(i,1); else store.config.sfwFavoriteTags.splice(i,1); saveStore(); renderFavPane(); };
+      el.appendChild(lb); el.appendChild(xBtn);
+      el.onclick=(e)=>{ e.stopPropagation();if(tbSelected.some(x=>x.tag===tag&&x.group==='__fav__')){tbSelected=tbSelected.filter(x=>x.tag!==tag||x.group!=='__fav__');renderFavPane();renderToolbarSelected();}else pcShowMiniPopup(el,tag,'__fav__'); };
+      wrap.appendChild(el);
+    });
+    area.appendChild(wrap);
+  }
+
+  if (!savedCombos.length && !favTags.length) {
+    const empty=document.createElement('div'); empty.className='pc-tb-empty'; empty.textContent='즐겨찾기가 없어요'; area.appendChild(empty);
+  }
+}
+
+function renderToolbarTags() {
+  const area = document.getElementById('pc-tb-tag-area');
+  if (!area) return;
+  if (tbActiveGroup==='__recent__') { area.style.display='block'; renderComboPane('__recent__'); return; }
+  if (tbActiveGroup==='__fav__')    { renderFavPane(); return; }
+
+  area.style.display='flex';
+  area.innerHTML='';
+  const tags = getVisibleTags(tbActiveGroup);
+
+  tags.forEach(tag => {
+    const isSel = tbSelected.some(s => s.tag===tag && s.group===tbActiveGroup);
+    const el    = document.createElement('button'); el.type='button';
+    el.className='pc-tb-tag'+(isSel?' active':'');
+    const lb=document.createElement('span'); lb.textContent=tag;
+    el.appendChild(lb);
+    el.onclick=(e)=>{ e.stopPropagation(); if(isSel){ tbSelected=tbSelected.filter(s=>!(s.tag===tag&&s.group===tbActiveGroup)); pcHideMiniPopup(); renderToolbarTags(); renderToolbarSelected(); } else { pcShowMiniPopup(el,tag,tbActiveGroup); } };
+    area.appendChild(el);
+  });
+  if(!tags.length){const empty=document.createElement('div');empty.className='pc-tb-empty';empty.textContent='No tags · Add tags in Settings';area.append(empty);}
+ }
+function pcShowMiniPopup(el, tag, group) {
+  pcHideMiniPopup();
+  const popup=document.createElement('div'); popup.id='pc-tb-mini-popup'; popup.className='pc-tb-mini-popup show';popup.style.position='fixed';
+  ROLE_OPTIONS.forEach(r=>{
+    const btn=document.createElement('button'); btn.className='pc-tb-mini-role'; btn.innerHTML=roleIcon(r.id); btn.title=r.label; btn.setAttribute('aria-label',r.label);
+    btn.onclick=(ev)=>{ ev.stopPropagation(); tbSelected=tbSelected.filter(x=>x.tag!==tag||x.group!==group);tbSelected.push({tag,group,role:r.id}); pcHideMiniPopup(); renderToolbarTags(); renderToolbarSelected(); };
+    popup.appendChild(btn);
+  });
+  document.body.appendChild(popup);
+  const rect   = el.getBoundingClientRect();
+  const margin = 8;
+  const popupW = popup.offsetWidth;
+  const popupH = popup.offsetHeight;
+  let left = rect.left;
+  if (left + popupW > window.innerWidth - margin)  left = window.innerWidth - popupW - margin;
+  if (left < margin) left = margin;
+  let top = rect.bottom + 4;
+  if (top + popupH > window.innerHeight - margin)  top = rect.top - popupH - 4; // 아래 공간 부족하면 위로 뒤집기
+  if (top < margin) top = margin;
+  popup.style.cssText=`position:fixed;top:${top}px;left:${left}px;z-index:99999;`;
+}
+
+function pcHideMiniPopup() { document.getElementById('pc-tb-mini-popup')?.remove();  }
+
+function renderToolbarSelected(){
+ const area=document.getElementById('pc-tb-selected-area'),wrap=document.getElementById('pc-tb-selected-wrap');if(!area||!wrap)return;
+ area.classList.toggle('show',!!tbSelected.length);wrap.replaceChildren();
+ tbSelected.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.className='pc-tb-sel-chip';b.innerHTML=html(s.tag)+'<span class="pc-tb-role">'+roleIcon(s.role)+'</span>'+icon('x',11);b.title='Remove '+s.tag;b.onclick=()=>{tbSelected.splice(i,1);renderToolbarTags();renderToolbarSelected();};wrap.append(b);});
+}
+function renderToolbar(){
+ const prev=document.getElementById('pc-tb-input')?.value||'';
+ removeToolbar(); if(!getStore().config.toolbarEnabled)return; injectToolbarStyle();
+ const div=document.createElement('div');div.innerHTML=buildToolbarHTML();const el=div.firstElementChild;
+ const form=document.getElementById('send_form');if(form)form.before(el);else document.body.append(el);
+ el.querySelector('#pc-tb-input').value=prev;
+ el.querySelectorAll('[data-gid]').forEach(b=>b.onclick=()=>pcSwitchTab(b.dataset.gid));
+ el.querySelectorAll('[data-mid]').forEach(b=>b.onclick=()=>{const id=b.dataset.mid;activeModes.has(id)?activeModes.delete(id):activeModes.add(id);b.classList.toggle('active',activeModes.has(id));b.setAttribute('aria-pressed',String(activeModes.has(id)));refreshPrompt();});
+ renderToolbarTags();renderToolbarSelected();document.addEventListener('click',pcDocClick);
+}
+function pcDocClick(e){const p=document.getElementById('pc-tb-mini-popup');if(p&&!p.contains(e.target)&&!e.target.closest('.pc-tb-tag'))pcHideMiniPopup();}
+function removeToolbar(){pcHideMiniPopup();document.getElementById(TOOLBAR_ID)?.remove();document.removeEventListener('click',pcDocClick);}
+window.pcTbCollapse=()=>{tbCollapsed=!tbCollapsed;renderToolbar();};
+window.pcSwitchTab=(id)=>{tbActiveGroup=id;pcHideMiniPopup();document.querySelectorAll('.pc-tb-tab').forEach(t=>t.classList.toggle('active',t.dataset.gid===id));renderToolbarTags();};
+window.pcToggleDirective=()=>{const inp=document.getElementById('pc-tb-input'),d=getCharStore();const t=inp?.value.trim();if(t){const old=d.directives.find(x=>x.text===t);if(old)old.active=true;else d.directives.push({id:uid(),text:t,active:true});inp.value='';saveStore();refreshPrompt();renderToolbar();}else openMainHub('directives');};
+window.pcTbReset=()=>{tbSelected=[];pcHideMiniPopup();const i=document.getElementById('pc-tb-input');if(i)i.value='';renderToolbarTags();renderToolbarSelected();};
+function buildRoleInstruction(tag, role) {
+  const cname=getCurrentCharName(), uname=getCurrentUserName();
+  switch(role) {
+    case 'c2u': return `${cname} performs "${tag}" on/toward ${uname}`;
+    case 'u2c': return `${uname} performs "${tag}" on/toward ${cname}`;
+    case 'c':   return `${cname} independently does "${tag}"`;
+    case 'u':   return `${uname} independently does "${tag}"`;
+    case 'both': return `${cname} and ${uname}: ${tag}`;
+    default: return tag;
+  }
+}
+
+window.pcTbApply=async()=>{
+ if(applying)return;
+ const text=document.getElementById('pc-tb-input')?.value.trim()||'',tags=tbSelected.map(x=>({...x}));
+ const parts=tags.map(s=>buildRoleInstruction(s.tag,s.role));if(text)parts.push(text);if(!parts.length)return;
+ applying=true;const btn=document.querySelector('.pc-tb-apply');if(btn)btn.disabled=true;
+ try{const {setExtensionPrompt,generate}=ctx();setExtensionPrompt(MODULE_NAME+'_action',parts.join('\n'),1,0);await generate('normal',{});pushRecentCombo({tags,inputText:text});saveStore();pcTbReset();}
+ catch(e){console.error('[PC] apply',e);}
+ finally{applying=false;try{ctx().setExtensionPrompt(MODULE_NAME+'_action','',1,0);}catch{}if(btn)btn.disabled=false;}
+};
+window.pcTbClose=()=>window.__PC_TOOLBAR_TOGGLE__(false);
+window.__PC_TOOLBAR_TOGGLE__=enabled=>{getStore().config.toolbarEnabled=enabled;if(!enabled){tbMode='sfw';activeModes.clear();tbSelected=[];removeToolbar();}else renderToolbar();saveStore();refreshPrompt();};
+function addWandMenuItem() {
+  const $item=$(`<div id="pc-wand-btn" class="list-group-item flex-container flexGap5"><span>${icon('peach')}</span><span>Peaches &amp; Cream Core</span></div>`);
+  $item.on('click',function(){$('#extensionsMenu').hide();openMainHub();});
+  $('#extensionsMenu').append($item);
+}
+
+// ═══════════════════════════════════════════
+// POPUP / BRIDGE
+// ═══════════════════════════════════════════
+const POPUP_ID='pc-popup-overlay';
+
+async function openMainHub(screen='home'){
+ if(document.getElementById(POPUP_ID))return;injectToolbarStyle();
+ const bridgeData={
+  __PC_STORE__:getCharStore(),__PC_GLOBAL_STORE__:getStore(),__PC_PERSONA__:getPersonaStore(),
+  __PC_CLOSE__:closeMainHub,__PC_CHAR__:getCurrentCharName(),__PC_USER__:getCurrentUserName(),
+  __PC_SAVE__:saveStore,__PC_REFRESH_PROMPT__:refreshPrompt,
+  __PC_TOOLBAR_TOGGLE__:window.__PC_TOOLBAR_TOGGLE__,__PC_ICON__:icon,__PC_UID__:uid,
+  __PC_SCREEN__:screen,__PC_RESIZE__:(id)=>{document.getElementById('pc-popup-wrap')?.classList.toggle('pc-home-sheet',id==='home');},
+ };
+ Object.assign(window,bridgeData);
+ const overlay=document.createElement('div');overlay.id=POPUP_ID;
+ overlay.addEventListener('click',e=>{if(e.target===overlay)closeMainHub();});
+ const wrap=document.createElement('div');wrap.id='pc-popup-wrap';wrap.classList.toggle('pc-home-sheet',screen==='home');
+ const iframe=document.createElement('iframe');iframe.src='scripts/extensions/third-party/'+MODULE_NAME+'/main.html';iframe.id='pc-iframe';iframe.title='Peaches & Cream';
+ window.__PC_IFRAME__=iframe;wrap.append(iframe);overlay.append(wrap);document.body.append(overlay);
+}
+function closeMainHub(){document.getElementById(POPUP_ID)?.remove();window.__PC_IFRAME__=null;refreshPrompt();if(getStore().config.toolbarEnabled)renderToolbar();}
+// ═══════════════════════════════════════════
+// INIT
+// ═══════════════════════════════════════════
+(function init(){
+ const store=getStore();addWandMenuItem();injectToolbarStyle();
+ const {eventSource,event_types}=ctx();
+ eventSource.on(event_types.MESSAGE_RECEIVED,refreshPrompt);
+ eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbMode='sfw';activeModes.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
+ for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
+ refreshPrompt();renderToolbar();saveStore();
+ console.log('[PC] v4.0 loaded');
+})();
