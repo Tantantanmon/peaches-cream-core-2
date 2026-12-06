@@ -136,8 +136,12 @@ const ICONS={
  history:'<path d="M3 11a9 9 0 1 1 3 7M3 4v7h7m2-4v5l3 2"/>',
  user:'<circle cx="12" cy="8" r="4"/><path d="M4 22v-3a8 8 0 0 1 16 0v3"/>',
 };
-function icon(name,size=16,fill=false){if(name==='peach')return '<span class="pc-peach" aria-hidden="true">🍑</span>';return '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(fill?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[name]||ICONS.star)+'</svg>';}
-function roleIcon(id){const heart=fill=>'<svg class="pc-role-svg" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="12" height="12" viewBox="0 0 24 24" fill="'+(fill?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78z"/></svg>';const f=()=>heart(true), h=()=>heart(false), a=()=>icon('arrow',10);return ({c2u:f()+a()+h(),u2c:h()+a()+f(),c:f(),u:h(),both:f()+h(),none:icon('minus',11)})[id]||icon('minus',11);}
+function icon(name,size=16,fill=false){if(name==='peach')return '<span class="pc-peach" aria-hidden="true">🍑</span>';if(name==='peach-outline')name='peach';return '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(fill?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[name]||ICONS.star)+'</svg>';}
+function roleIcon(id){
+ const f=()=>'<span class="pc-heart-icon pc-heart-solid" aria-hidden="true"></span>',h=()=>'<span class="pc-heart-icon pc-heart-outline" aria-hidden="true"></span>',a=()=>icon('arrow',10);
+ return ({c2u:f()+a()+h(),u2c:h()+a()+f(),c:f(),u:h(),both:f()+h(),none:icon('minus',11)})[id]||icon('minus',11);
+}
+
 // ── 모드별 데이터 접근 헬퍼 ──
 function isNsfw() { return tbMode === 'nsfw'; }
 function getFixedTags(groupId) { return isNsfw() ? (NSFW_FIXED_TAGS[groupId]||[]) : (SFW_FIXED_TAGS[groupId]||[]); }
@@ -346,7 +350,7 @@ function updateToolbarTag(group,oldTag,newTag){
  saveStore();return true;
 }
 function placeTagPopup(popup,el){
- document.body.append(popup);popup.style.position='fixed';
+ document.body.append(popup);popup.style.position='fixed';bindToolbarGestures(popup);
  const r=el.getBoundingClientRect(),vv=window.visualViewport,x0=vv?.offsetLeft||0,y0=vv?.offsetTop||0,w=vv?.width||window.innerWidth,h=vv?.height||window.innerHeight,m=8;
  const left=Math.max(x0+m,Math.min(r.left,x0+w-popup.offsetWidth-m));
  const top=Math.max(y0+m,Math.min(r.bottom+4+popup.offsetHeight>y0+h-m?r.top-popup.offsetHeight-4:r.bottom+4,y0+h-popup.offsetHeight-m));
@@ -382,12 +386,31 @@ function renderToolbarSelected(){
  area.classList.toggle('show',!!tbSelected.length);wrap.replaceChildren();
  tbSelected.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.className='pc-tb-sel-chip';b.innerHTML=html(s.tag)+'<span class="pc-tb-role">'+roleIcon(s.role)+'</span>'+icon('x',11);b.title='Remove '+s.tag;b.onclick=()=>{tbSelected.splice(i,1);renderToolbarTags();renderToolbarSelected();};wrap.append(b);});
 }
+let suppressToolbarClickUntil=0,suppressSendUntil=0;
+function bindToolbarGestures(el){
+ let start=null,moved=false;
+ const markMove=(x,y)=>{if(start&&Math.hypot(x-start.x,y-start.y)>8)moved=true;};
+ el.addEventListener('touchstart',e=>{e.stopPropagation();const t=e.touches[0];if(t){start={x:t.clientX,y:t.clientY};moved=false;suppressToolbarClickUntil=0;}},{passive:true});
+ el.addEventListener('touchmove',e=>{e.stopPropagation();const t=e.touches[0];if(t)markMove(t.clientX,t.clientY);},{passive:true});
+ el.addEventListener('touchend',e=>{e.stopPropagation();const t=e.changedTouches[0];if(t)markMove(t.clientX,t.clientY);if(moved){suppressToolbarClickUntil=Date.now()+400;suppressSendUntil=Date.now()+400;if(e.cancelable)e.preventDefault();}start=null;moved=false;},{passive:false});
+ el.addEventListener('touchcancel',e=>{e.stopPropagation();if(start){suppressToolbarClickUntil=Date.now()+400;suppressSendUntil=Date.now()+400;}start=null;moved=false;},{passive:true});
+ for(const evt of ['pointerdown','pointermove','pointerup','pointercancel'])el.addEventListener(evt,e=>{e.stopPropagation();if(evt==='pointercancel'&&e.pointerType==='touch'){suppressToolbarClickUntil=Date.now()+400;suppressSendUntil=Date.now()+400;}},{passive:true});
+ el.addEventListener('click',e=>{if(Date.now()<suppressToolbarClickUntil){e.preventDefault();e.stopImmediatePropagation();}},true);
+ // A genuine new tap on the send button must remain usable immediately.
+}
+function installSendGestureGuard(){
+ const isSend=e=>!!e.target.closest?.('#send_but,#send_button,#send_form [type="submit"]');
+ document.addEventListener('pointerdown',e=>{if(isSend(e))suppressSendUntil=0;},true);
+ document.addEventListener('touchstart',e=>{if(isSend(e))suppressSendUntil=0;},{capture:true,passive:true});
+ document.addEventListener('click',e=>{if(Date.now()<suppressSendUntil&&isSend(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
+}
 function renderToolbar(){
  const prev=document.getElementById('pc-tb-input')?.value||'';
  removeToolbar(); if(!getStore().config.toolbarEnabled)return;
  const div=document.createElement('div');div.innerHTML=buildToolbarHTML();const el=div.firstElementChild;
  const form=document.getElementById('send_form');if(form)form.before(el);else document.body.append(el);
  el.querySelector('#pc-tb-input').value=prev;
+ bindToolbarGestures(el);
  el.querySelectorAll('[data-gid]').forEach(b=>b.onclick=()=>pcSwitchTab(b.dataset.gid));
  el.querySelectorAll('[data-mid]').forEach(b=>b.onclick=()=>{const id=b.dataset.mid;activeModes.has(id)?activeModes.delete(id):activeModes.add(id);b.classList.toggle('active',activeModes.has(id));b.setAttribute('aria-pressed',String(activeModes.has(id)));refreshPrompt();});
  renderToolbarTags();renderToolbarSelected();document.addEventListener('click',pcDocClick);
@@ -474,7 +497,7 @@ function closeMainHub(){
 // INIT
 // ═══════════════════════════════════════════
 (function init(){
- const store=getStore();addWandMenuItem();
+ const store=getStore();addWandMenuItem();installSendGestureGuard();
  const {eventSource,event_types}=ctx();
  for(const event of ['APP_READY','APP_INITIALIZED'])if(event_types[event])eventSource.on(event_types[event],addWandMenuItem);
  const ensureWand=e=>{if(e.target.closest?.('#extensionsMenuButton,#extensionsMenu,#extensions_menu_button')){addWandMenuItem();setTimeout(addWandMenuItem,100);}};
@@ -483,5 +506,5 @@ function closeMainHub(){
  eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbEditMode=false;tbMode='sfw';activeModes.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.2 loaded');
+ console.log('[PC] v4.0.3 loaded');
 })();

@@ -41,7 +41,7 @@ export function render() {
       <div class="tbs-main">
         <div class="tbs-header">
           <span class="tbs-header-label" id="sfw-header-label"></span>
-          <button class="pc-mini" id="sfw-left" title="Move left">‹</button><button class="pc-mini" id="sfw-right" title="Move right">›</button><button class="tbs-del-group" id="sfw-del-group">그룹 삭제</button>
+          <button class="pc-mini" id="sfw-left" title="Move left" aria-label="Move group left">←</button><button class="pc-mini" id="sfw-right" title="Move right" aria-label="Move group right">→</button><button class="tbs-del-group" id="sfw-del-group">그룹 삭제</button>
         </div>
         <div class="tbs-tag-area" id="sfw-tag-area"></div>
         <div class="tbs-bottom">
@@ -61,7 +61,7 @@ export function render() {
 
   sfwRenderSidebar();
   sfwRenderTags();
-  for(const [id,step] of [["sfw-left",-1],["sfw-right",1]]) document.getElementById(id).onclick=()=>{const ids=sfwGetOrderedGroups(gs).map(g=>g.id),i=ids.indexOf(sfwActiveGroup);if(i<0||i+step<0||i+step>=ids.length)return;[ids[i],ids[i+step]]=[ids[i+step],ids[i]];gs.config.sfwGroupOrder=ids;saveStore?.();sfwRenderSidebar();};
+  for(const [id,step] of [["sfw-left",-1],["sfw-right",1]])document.getElementById(id).onclick=()=>{const groups=sfwGetOrderedGroups(gs),i=groups.findIndex(g=>g.id===sfwActiveGroup);sfwReorder(i,i+step);};
 
   document.getElementById('sfw-hamburger').onclick = (e) => { e.stopPropagation(); sfwToggleMenu(); };
   document.getElementById('sfw-menu-overlay').onclick = () => sfwToggleMenu(false);
@@ -239,6 +239,7 @@ function sfwRenderSidebar() {
     item.dataset.id  = g.id;
     item.dataset.idx = idx;
     item.onclick = () => { sfwActiveGroup=g.id; sfwRenderSidebar(); sfwRenderTags(); };
+    addCategoryGrip(item,sb,sfwReorder);
     sb.appendChild(item);
   });
 
@@ -259,6 +260,13 @@ function sfwRenderSidebar() {
     sfwRenderSidebar(); sfwRenderTags();
   };
   sb.appendChild(addDiv);
+  syncCategoryArrows('sfw',groups,sfwActiveGroup);
+  sb.querySelector('.tbs-sb-item.active')?.scrollIntoView?.({block:'nearest',inline:'nearest'});
+}
+function sfwReorder(from,to){
+ const gs=window.parent?.__PC_GLOBAL_STORE__;if(!gs)return;
+ const ids=moveGroupIds(sfwGetOrderedGroups(gs),from,to);if(!ids)return;
+ gs.config.sfwGroupOrder=ids;saveStore?.();sfwRenderSidebar();sfwRenderTags();
 }
 
 function sfwRenderTags() {

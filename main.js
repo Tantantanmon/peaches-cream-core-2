@@ -12,7 +12,7 @@ const router={current:'home',async go(id){
  if(!SCREENS[id])id='home';this.current=id;const n=++nav;
  document.querySelectorAll('.save-bar').forEach(x=>x.remove());const a=document.getElementById('scroll-area');a.style.padding='';a.style.background='';a.textContent='';a.scrollTop=0;
  document.getElementById('topbar-left').innerHTML=id==='home'?'':'<button class="back-btn" onclick="router.go(\'home\')">‹</button>';
- document.getElementById('topbar-center').innerHTML='<span class="topbar-title">'+(id==='home'?icon('peach'):'')+LABELS[id]+'</span>';
+ document.getElementById('topbar-center').innerHTML='<span class="topbar-title">'+(id==='home'?icon('peach-outline'):'')+LABELS[id]+'</span>';
  document.getElementById('topbar-right').innerHTML='<button class="close-btn" onclick="closeApp()" aria-label="Close">'+icon('x')+'</button>';
 
  try{const m=await import('./screens/'+SCREENS[id]+'.js');if(n===nav)m.render();}catch(e){console.error(e);if(n===nav)a.textContent='화면 로딩 실패';}
@@ -36,3 +36,25 @@ new MutationObserver(queueSize).observe(document.body,{childList:true,subtree:tr
 window.addEventListener('resize',queueSize);window.__PC_NAVIGATE__=id=>router.go(id);
 router.go(p.__PC_SCREEN__||'home').then(queueSize);
 
+
+function moveGroupIds(groups,from,to){
+ const ids=groups.map(g=>g.id);if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=ids.length||to>=ids.length||from===to)return null;
+ const [id]=ids.splice(from,1);ids.splice(to,0,id);return ids;
+}
+function addCategoryGrip(item,container,move){
+ const grip=document.createElement('button');grip.type='button';grip.className='tbs-drag-grip';grip.title='Drag to reorder';grip.setAttribute('aria-label','Drag to reorder '+item.textContent);
+ grip.innerHTML='<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="3" r="1.1"/><circle cx="11" cy="3" r="1.1"/><circle cx="5" cy="8" r="1.1"/><circle cx="11" cy="8" r="1.1"/><circle cx="5" cy="13" r="1.1"/><circle cx="11" cy="13" r="1.1"/></svg>';
+ let from=-1,target=-1,pointer=null;
+ const clear=()=>{item.classList.remove('dragging');container.querySelectorAll('.drag-over').forEach(el=>el.classList.remove('drag-over'));};
+ grip.addEventListener('pointerdown',e=>{if(e.button!==0&&e.pointerType==='mouse')return;e.preventDefault();e.stopPropagation();pointer=e.pointerId;from=Number(item.dataset.idx);target=from;grip.setPointerCapture?.(pointer);item.classList.add('dragging');});
+ grip.addEventListener('pointermove',e=>{if(pointer!==e.pointerId)return;e.preventDefault();e.stopPropagation();const rect=container.getBoundingClientRect();if(e.clientX<rect.left+18)container.scrollLeft-=12;else if(e.clientX>rect.right-18)container.scrollLeft+=12;
+ const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('.tbs-sb-item');container.querySelectorAll('.drag-over').forEach(el=>el.classList.remove('drag-over'));if(hit&&hit.parentElement===container){target=Number(hit.dataset.idx);if(target!==from)hit.classList.add('drag-over');}});
+ const finish=e=>{if(pointer!==e.pointerId)return;e.preventDefault();e.stopPropagation();const a=from,b=target;pointer=null;clear();if(e.type==='pointerup'&&a!==b)move(a,b);};
+ grip.addEventListener('pointerup',finish);grip.addEventListener('pointercancel',finish);
+ grip.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});item.prepend(grip);
+}
+function syncCategoryArrows(prefix,groups,active){
+ const i=groups.findIndex(g=>g.id===active);
+ const l=document.getElementById(prefix+'-left'),r=document.getElementById(prefix+'-right');
+ if(l)l.disabled=i<=0;if(r)r.disabled=i<0||i>=groups.length-1;
+}

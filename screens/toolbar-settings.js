@@ -26,8 +26,6 @@ let tbsActiveGroup = 'sfw';
 let tbsMenuOpen = false;
 
 // ── drag state ──
-let dragSrc = null;
-let dragSrcIdx = null;
 
 export function render() {
 
@@ -62,7 +60,7 @@ export function render() {
       <div class="tbs-main">
         <div class="tbs-header">
           <span class="tbs-header-label" id="tbs-header-label"></span>
-          <button class="pc-mini" id="tbs-left" title="Move left">‹</button><button class="pc-mini" id="tbs-right" title="Move right">›</button><button class="tbs-del-group" id="tbs-del-group">그룹 삭제</button>
+          <button class="pc-mini" id="tbs-left" title="Move left" aria-label="Move group left">←</button><button class="pc-mini" id="tbs-right" title="Move right" aria-label="Move group right">→</button><button class="tbs-del-group" id="tbs-del-group">그룹 삭제</button>
         </div>
         <div class="tbs-tag-area" id="tbs-tag-area"></div>
         <div class="tbs-bottom">
@@ -397,31 +395,11 @@ function renderSidebar() {
     item.textContent = g.label;
     item.dataset.id  = g.id;
     item.dataset.idx = idx;
-    item.draggable   = true;
+    
 
     item.onclick = () => { tbsActiveGroup = g.id; renderSidebar(); renderTags(); };
 
-    // ── mouse drag ──
-    item.addEventListener('dragstart', e => {
-      dragSrc    = item;
-      dragSrcIdx = idx;
-      e.dataTransfer.effectAllowed = 'move';
-      setTimeout(() => item.classList.add('dragging'), 0);
-    });
-    item.addEventListener('dragend', () => {
-      item.classList.remove('dragging');
-      sb.querySelectorAll('.tbs-sb-item').forEach(el => el.classList.remove('drag-over'));
-    });
-    item.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; item.classList.add('drag-over'); });
-    item.addEventListener('dragleave', () => item.classList.remove('drag-over'));
-    item.addEventListener('drop', e => {
-      e.preventDefault();
-      item.classList.remove('drag-over');
-      if (!dragSrc || dragSrc === item) return;
-      const targetIdx = parseInt(item.dataset.idx);
-      tbsReorder(dragSrcIdx, targetIdx);
-    });
-
+    addCategoryGrip(item,sb,tbsReorder);
     sb.appendChild(item);
   });
 
@@ -445,6 +423,8 @@ function renderSidebar() {
     renderTags();
   };
   sb.appendChild(addDiv);
+  syncCategoryArrows('tbs',groups,tbsActiveGroup);
+  sb.querySelector('.tbs-sb-item.active')?.scrollIntoView?.({block:'nearest',inline:'nearest'});
 }
 
 function tbsReorder(fromIdx, toIdx) {
@@ -452,9 +432,7 @@ function tbsReorder(fromIdx, toIdx) {
   const gs = window.parent?.__PC_GLOBAL_STORE__;
   if (!gs) return;
   const groups = getOrderedGroups(gs);
-  const ids    = groups.map(g => g.id);
-  const [moved] = ids.splice(fromIdx, 1);
-  ids.splice(toIdx, 0, moved);
+  const ids=moveGroupIds(groups,fromIdx,toIdx);if(!ids)return;
   gs.config.tbGroupOrder = ids;
   if (saveStore) saveStore();
   renderSidebar();
