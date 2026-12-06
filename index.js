@@ -1,6 +1,8 @@
 // index.js — Peaches & Cream Core v4.0
 const MODULE_NAME  = 'peaches-cream-core';
 const DATA_VERSION = '4.0';
+// Resolve assets relative to the actual installed module, not the repository name.
+const ASSET_BASE = new URL('.', import.meta.url);
 
 function ctx() { return SillyTavern.getContext(); }
 function getCharKey() {
@@ -179,10 +181,7 @@ function pushSavedCombo(combo) {
 // ═══════════════════════════════════════════
 // CSS 주입
 // ═══════════════════════════════════════════
-function injectToolbarStyle(){
- if(document.getElementById('pc-tb-style'))return;
- const l=document.createElement('link');l.id='pc-tb-style';l.rel='stylesheet';l.href='scripts/extensions/third-party/'+MODULE_NAME+'/toolbar.css';document.head.appendChild(l);
-}
+
 // ═══════════════════════════════════════════
 // 툴바 HTML 빌드
 // ═══════════════════════════════════════════
@@ -354,7 +353,7 @@ function renderToolbarSelected(){
 }
 function renderToolbar(){
  const prev=document.getElementById('pc-tb-input')?.value||'';
- removeToolbar(); if(!getStore().config.toolbarEnabled)return; injectToolbarStyle();
+ removeToolbar(); if(!getStore().config.toolbarEnabled)return;
  const div=document.createElement('div');div.innerHTML=buildToolbarHTML();const el=div.firstElementChild;
  const form=document.getElementById('send_form');if(form)form.before(el);else document.body.append(el);
  el.querySelector('#pc-tb-input').value=prev;
@@ -403,7 +402,7 @@ function addWandMenuItem() {
 const POPUP_ID='pc-popup-overlay';
 
 async function openMainHub(screen='home'){
- if(document.getElementById(POPUP_ID))return;injectToolbarStyle();
+ if(document.getElementById(POPUP_ID))return;
  const bridgeData={
   __PC_STORE__:getCharStore(),__PC_GLOBAL_STORE__:getStore(),__PC_PERSONA__:getPersonaStore(),
   __PC_CLOSE__:closeMainHub,__PC_CHAR__:getCurrentCharName(),__PC_USER__:getCurrentUserName(),
@@ -415,7 +414,7 @@ async function openMainHub(screen='home'){
  const overlay=document.createElement('div');overlay.id=POPUP_ID;
  overlay.addEventListener('click',e=>{if(e.target===overlay)closeMainHub();});
  const wrap=document.createElement('div');wrap.id='pc-popup-wrap';wrap.classList.toggle('pc-home-sheet',screen==='home');
- const iframe=document.createElement('iframe');iframe.src='scripts/extensions/third-party/'+MODULE_NAME+'/main.html';iframe.id='pc-iframe';iframe.title='Peaches & Cream';
+ const iframe=document.createElement('iframe');iframe.src=new URL('main.html',ASSET_BASE).href;iframe.id='pc-iframe';iframe.title='Peaches & Cream';
  window.__PC_IFRAME__=iframe;wrap.append(iframe);overlay.append(wrap);document.body.append(overlay);
 }
 function closeMainHub(){document.getElementById(POPUP_ID)?.remove();window.__PC_IFRAME__=null;refreshPrompt();if(getStore().config.toolbarEnabled)renderToolbar();}
@@ -423,11 +422,11 @@ function closeMainHub(){document.getElementById(POPUP_ID)?.remove();window.__PC_
 // INIT
 // ═══════════════════════════════════════════
 (function init(){
- const store=getStore();addWandMenuItem();injectToolbarStyle();
+ const store=getStore();addWandMenuItem();
  const {eventSource,event_types}=ctx();
  eventSource.on(event_types.MESSAGE_RECEIVED,refreshPrompt);
  eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbMode='sfw';activeModes.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0 loaded');
+ console.log('[PC] v4.0.1 loaded');
 })();
