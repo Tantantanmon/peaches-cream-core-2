@@ -14,10 +14,25 @@ const router={current:'home',async go(id){
  document.getElementById('topbar-left').innerHTML=id==='home'?'':'<button class="back-btn" onclick="router.go(\'home\')">‹</button>';
  document.getElementById('topbar-center').innerHTML='<span class="topbar-title">'+(id==='home'?icon('peach'):'')+LABELS[id]+'</span>';
  document.getElementById('topbar-right').innerHTML='<button class="close-btn" onclick="closeApp()" aria-label="Close">'+icon('x')+'</button>';
- p.__PC_RESIZE__?.(id);
+
  try{const m=await import('./screens/'+SCREENS[id]+'.js');if(n===nav)m.render();}catch(e){console.error(e);if(n===nav)a.textContent='화면 로딩 실패';}
 }};
 function showToast(msg){const t=document.getElementById('save-toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),1800);}
 function showModal({title,desc,confirmText='확인',onConfirm,danger=false}){const o=document.getElementById('modal-overlay');document.getElementById('modal-title').textContent=title;document.getElementById('modal-desc').textContent=desc;const b=document.getElementById('modal-confirm');b.textContent=confirmText;b.style.background=danger?'#a44':'#555';o.classList.add('show');document.getElementById('modal-cancel').onclick=()=>o.classList.remove('show');b.onclick=()=>{o.classList.remove('show');onConfirm?.();};}
 function doSave(fn){fn?.();saveStore?.();refreshPrompt?.();showToast('저장됨');}
-router.go(p.__PC_SCREEN__||'home');
+// The frame must fit its natural content rather than always occupying a viewport.
+function reportSize(){
+ const shell=document.querySelector('.shell');if(!shell)return;
+ let height=shell.getBoundingClientRect().height;
+ const modal=document.querySelector('.modal-overlay.show .modal');
+ if(modal)height=Math.max(height,modal.getBoundingClientRect().height+40);
+ const menu=document.querySelector('.tbs-menu.show');if(menu)height=Math.max(height,menu.getBoundingClientRect().bottom-shell.getBoundingClientRect().top+8);
+ p.__PC_RESIZE__?.(Math.ceil(height));
+}
+let queued=false;
+function queueSize(){if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;reportSize();});}
+if(typeof ResizeObserver!=='undefined'){const ro=new ResizeObserver(queueSize);ro.observe(document.querySelector('.shell'));ro.observe(document.getElementById('modal'));}
+new MutationObserver(queueSize).observe(document.body,{childList:true,subtree:true,attributes:true,characterData:true});
+window.addEventListener('resize',queueSize);window.__PC_NAVIGATE__=id=>router.go(id);
+router.go(p.__PC_SCREEN__||'home').then(queueSize);
+
