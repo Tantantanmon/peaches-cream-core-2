@@ -150,3 +150,9 @@ html{overflow-x:hidden;overflow-y:auto}body{overflow-x:hidden}textarea{min-heigh
 
 input::placeholder,textarea::placeholder{font-size:11px;color:var(--text-hint);opacity:1}
 @media(max-width:300px){.pc-themes{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.pc-emotion-row{min-height:32px;padding:2px 0;gap:3px;font-size:12px}
+.pc-emotion-row .pc-mini{flex:none;min-width:26px;min-height:30px}
+.pc-emotion-row .pc-emotion-grip{touch-action:none;cursor:grab}
+.pc-emotion-row.dragging{opacity:.45}
+.pc-emotion-row.drag-target{background:var(--selection);border-bottom-color:var(--selection-line)}

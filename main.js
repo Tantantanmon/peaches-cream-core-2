@@ -6,8 +6,8 @@ const uid=()=>p.__PC_UID__();
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function syncStore(){store=p.__PC_STORE__||{};}
 function closeApp(){p.__PC_CLOSE__?.();}
-const SCREENS={home:'home',profile:'profile','toolbar-settings':'toolbar-settings','sfw-settings':'sfw-settings',modes:'modes',directives:'directives'};
-const LABELS={home:'Peaches & Cream',profile:'Profile','toolbar-settings':'NSFW Tags','sfw-settings':'SFW Tags',modes:'Custom Modes',directives:'Directives'};
+const SCREENS={home:'home',profile:'profile','toolbar-settings':'toolbar-settings','sfw-settings':'sfw-settings',modes:'modes',directives:'directives',emotions:'emotions',psst:'psst'};
+const LABELS={home:'Peaches & Cream',profile:'Profile','toolbar-settings':'NSFW Tags','sfw-settings':'SFW Tags',modes:'Custom Modes',directives:'Directives',emotions:'Emotion Layer',psst:'Psst!'};
 let nav=0;
 const router={current:'home',async go(id){
  if(!SCREENS[id])id='home';this.current=id;const n=++nav;

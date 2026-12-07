@@ -1,11 +1,12 @@
 {
   "display_name": "Peaches & Cream Core",
-  "version": "4.0.5",
+  "version": "4.0.6",
   "author": "",
   "description": "Character profile + RP control toolbar for SillyTavern.",
   "requires": [],
   "optional": [],
   "js": "index.js",
   "auto_update": false,
-  "css": "toolbar.css"
+  "css": "toolbar.css",
+  "generate_interceptor": "pcPsstIntercept"
 }

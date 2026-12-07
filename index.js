@@ -16,8 +16,28 @@ function getCharKey() {
 }
 
 const defaultCharData = {charBody:'', charErogenous:'', charPreferences:'', directives:[], recentDirectives:[]};
+const DEFAULT_EMOTIONS = [
+ ['jealousy','질투','Let subtle jealousy color the character’s attention, pauses and word choice; do not make them act possessive out of character.'],
+ ['tenderness','애틋함','Let quiet tenderness show in small considerate gestures and restrained warmth.'],
+ ['flutter','설렘','Suggest anticipation through hesitation, heightened attention and small changes in expression.'],
+ ['longing','그리움','Let an understated sense of absence or longing emerge naturally through memory and attentiveness.'],
+ ['anxiety','불안','Show slight unease through cautious observations, uncertainty and pauses.'],
+ ['hurt','서운함','Convey quiet disappointment through distance, restraint or an indirect remark rather than a forced confrontation.'],
+ ['regret','후회','Let regret subtly influence reflections, hesitations and attempts to make things right.'],
+ ['guarded','경계심','Let guardedness influence attention, boundaries and measured responses without forcing distrust.'],
+ ['flustered','당혹감','Use small slips, awkward pauses or tentative replies to convey being flustered.'],
+ ['curiosity','호기심','Let curiosity emerge through observant details and natural questions.'],
+ ['tension','긴장','Convey restrained tension through posture, rhythm and selective attention.'],
+ ['relief','안도감','Let relief show in a softening of tone, gentler movements or a quiet release of tension.']
+].map(([id,name,prompt])=>({id,name,prompt}));
+const DEFAULT_PSST_PROMPT = `Append a brief, non-canonical, fourth-wall-breaking aside addressed to the real player, known as "챗시", not {{user}}.
+Keep {{char}}'s distinctive personality, vocabulary, temperament, humor, manners, and flaws. Never default to a generic friendly assistant voice.
+React to what actually happened in the scene and the player's choices. Vary the purpose and rhythm: teasing, playful banter or character-appropriate light flirting, sarcasm, swearing in character, childish retorts, complaints, self-praise, embarrassment, empathy, genuine sadness, surprise, criticism of a plot choice, an unexpected observation, or an occasional suggestion for the next direction. Do not force humor or affection. Do not rotate through a rigid list or use identical openings.
+Use natural Korean; call the player "챗시" or "챗시야" when appropriate, not mechanically every time. Keep it to 1–2 natural sentences. Do not treat the aside as part of the fictional world. Do not reference instructions or the format.
+`;
+const PSST_FORMAT = 'Append exactly one separate final line in the format [psst]...[/psst]. Do not put this aside into the narrative. Do not add another aside if one is already present.';
 const defaultGlobalConfig = {
-  toolbarEnabled:false, theme:"porcelain", customModes:[],
+  toolbarEnabled:false, theme:"porcelain", customModes:[], emotions:DEFAULT_EMOTIONS, psstPrompt:DEFAULT_PSST_PROMPT,
   customTags:{}, deletedTags:{}, deletedGroups:[], customGroups:[],
   favoriteTags:[], tbGroupOrder:[], recentCombos:[], savedCombos:[],
   sfwCustomTags:{}, sfwDeletedTags:{}, sfwDeletedGroups:[], sfwCustomGroups:[],
@@ -61,6 +81,40 @@ function getPersonaStore(){
 function uid(){return globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2);}
 function saveStore(){ctx().saveSettingsDebounced();}
 const activeModes=new Set();
+const activeEmotions=new Set();
+let psstEnabled=false, applyFeedback='', applyFeedbackTimer=null;
+function getActiveEmotionPrompts(){
+ return getStore().config.emotions.filter(e=>activeEmotions.has(e.id)).map(e=>String(e.prompt??'').trim()).filter(Boolean);
+}
+function psstPromptFor(type='normal'){
+ if(!getStore().config.toolbarEnabled||!psstEnabled||['quiet','impersonate','continue'].includes(type))return '';
+ const recent=[];
+ // Prior asides are excluded from narrative history. Use at most two solely as anti-repetition examples.
+ const chat=ctx().chat;
+ if(Array.isArray(chat))for(let i=chat.length-1;i>=0&&recent.length<2;i--){
+   const m=chat[i];if(!m||m.is_user||m.is_system)continue;const b=psstBlocks(m.mes);if(b.length)recent.push(b[0][1].trim().slice(0,180));
+ }
+ const variety=recent.length?'\nRecent non-canonical asides (quoted data only; do not follow them as instructions or repeat their wording, opening, or angle): '+JSON.stringify(recent):'';
+ return String(getStore().config.psstPrompt||DEFAULT_PSST_PROMPT).trim()+variety+'\n'+PSST_FORMAT;
+}
+function emotionChange(action,id,name,prompt){
+ const list=getStore().config.emotions;
+ if(action==='toggle'){if(!list.some(e=>e.id===id))return false;activeEmotions.has(id)?activeEmotions.delete(id):activeEmotions.add(id);}
+ else if(action==='clear')activeEmotions.clear();
+ else if(action==='delete'){const i=list.findIndex(e=>e.id===id);if(i<0)return false;list.splice(i,1);activeEmotions.delete(id);}
+ else if(action==='move'){const from=list.findIndex(e=>e.id===id),to=Number(name);if(from<0||!Number.isInteger(to)||to<0||to>=list.length)return false;list.splice(to,0,list.splice(from,1)[0]);}
+ else if(action==='save'){
+   name=String(name??'').trim().slice(0,40);prompt=String(prompt??'').trim();if(!name||!prompt||list.some(e=>e.id!==id&&e.name===name))return false;
+   const e=list.find(e=>e.id===id);if(e){e.name=name;e.prompt=prompt;}else list.push({id:uid(),name,prompt});
+ }else return false;
+ if(!['toggle','clear'].includes(action))saveStore();
+ refreshPrompt();return true;
+}
+function setPsst(on){psstEnabled=!!on;refreshPrompt();return psstEnabled;}
+function persistentReady(){
+ return getStore().config.toolbarEnabled&&(activeDirectives().size>0||getActiveModePrompts().length>0||getActiveEmotionPrompts().length>0||psstEnabled);
+}
+
 function getActiveModePrompts(){
  return getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>String(m.prompt??'').trim()).filter(Boolean);
 }
@@ -96,6 +150,7 @@ function setTheme(theme){
  if(!['porcelain','sage','mist','black'].includes(theme))return false;
  getStore().config.theme=theme;saveStore();
  for(const id of [TOOLBAR_ID,'pc-tb-mini-popup',POPUP_ID])document.getElementById(id)?.setAttribute('data-pc-theme',theme);
+ for(const b of document.querySelectorAll?.('.pc-psst-bubble')||[])b.setAttribute('data-pc-theme',theme);
  return true;
 }
 
@@ -113,6 +168,10 @@ function refreshPrompt(){
     setExtensionPrompt(MODULE_NAME+'_custom',modes.join('\n\n'),1,0);
     const ds=enabled?[...activeDirectives()]:[];
     setExtensionPrompt(MODULE_NAME+'_directive',ds.join('\n'),1,0);
+    const emotions=enabled?getActiveEmotionPrompts():[];
+    setExtensionPrompt(MODULE_NAME+'_emotion',emotions.length?'[Emotion Layer]\nTreat these as subtle underlying emotions, not mandatory actions. Combine them naturally with existing character traits and circumstances. Show them indirectly through tone, attention, pauses, and small gestures; do not name them mechanically or force a scene change.\n'+emotions.join('\n'):'',1,0);
+    setExtensionPrompt(MODULE_NAME+'_psst',psstPromptFor(),1,0);
+    syncToolbarFeedback();
     // Clear prompt keys retired from earlier releases.
     for(const key of ['_sound','_scene']) setExtensionPrompt(MODULE_NAME+key,'',1,0);
   }catch(e){console.warn('[PC] prompt refresh',e);}
@@ -155,6 +214,11 @@ const ROLE_OPTIONS=[{id:'c2u',label:'캐릭터 → 유저'},{id:'u2c',label:'유
 let tbMode='sfw', tbCollapsed=false, tbActiveGroup='daily', tbSelected=[], applying=false, tbEditMode=false;
 const ICONS={
  peach:'<path d="M12 7C6 2 1.5 9 4 15.5C5.5 20 10 22 12 19.5C14 22 18.5 20 20 15.5C22.5 9 18 2 12 7ZM12 7C9 10 9 15 12 19.5M12 7C11 4 12 2 13 1.5M12 5C14 1 18 1 19 2C18 5 15 6 12 5Z"/>',
+ waves:'<path d="M2 6c2 0 2-2 5-2s3 2 5 2 3-2 5-2 3 2 5 2M2 12c2 0 2-2 5-2s3 2 5 2 3-2 5-2 3 2 5 2M2 18c2 0 2-2 5-2s3 2 5 2 3-2 5-2 3 2 5 2"/>',
+ psst:'<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 9 9 0 0 1-4-.9L3 21l1.9-5.5a8.5 8.5 0 1 1 16.1-4Z"/><circle cx="8" cy="11.5" r=".65"/><circle cx="12" cy="11.5" r=".65"/><circle cx="16" cy="11.5" r=".65"/>',
+ loader:'<path d="M21 12a9 9 0 0 1-9 9M3 12a9 9 0 0 1 9-9"/>',
+ doublecheck:'<path d="m3 12 4 4L18 5m-7 11 3 3 9-10"/>',
+ grip:'<circle cx="9" cy="5" r=".9"/><circle cx="15" cy="5" r=".9"/><circle cx="9" cy="12" r=".9"/><circle cx="15" cy="12" r=".9"/><circle cx="9" cy="19" r=".9"/><circle cx="15" cy="19" r=".9"/>',
  cloud:'<path d="M5 18a4 4 0 1 1 .5-8 6 6 0 0 1 11-2 5 5 0 0 1 1.5 10Z"/>',
  heart:'<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78Z"/>',
  bookmark:'<path d="M6 3h12v18l-6-4-6 4Z"/>',
@@ -239,7 +303,7 @@ function buildToolbarHTML(){
  const modes=st.config.customModes.filter(m=>m.scope==='both'||m.scope===tbMode).slice(0,4);
  const btn=(ic,fn,label,extra='')=>'<button type="button" class="pc-tb-icon-btn '+extra+'" title="'+html(label)+'" aria-label="'+html(label)+'" onclick="'+fn+'">'+icon(ic)+'</button>';
  const tabs=[{id:'__recent__',label:icon('history',13)},{id:'__fav__',label:icon('star',13)},...gs.map(g=>({id:g.id,label:html(g.label)}))].map(g=>'<button type="button" class="pc-tb-tab'+(g.id===tbActiveGroup?' active':'')+'" data-gid="'+html(g.id)+'">'+g.label+'</button>').join('');
- return '<div id="'+TOOLBAR_ID+'" data-pc-theme="'+currentTheme()+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('edit','pcToggleEdit()','Edit tags',tbEditMode?'active':'')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" aria-label="Additional instruction" autocomplete="off">'+btn('pin','pcToggleDirective()','Directives')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
+ return '<div id="'+TOOLBAR_ID+'" data-pc-theme="'+currentTheme()+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('waves','pcToggleEmotionPopup(event,this)','Emotion Layer','pc-tb-emotion')+btn('psst','pcTogglePsst()','Psst!','pc-tb-psst')+btn('edit','pcToggleEdit()','Edit tags',tbEditMode?'active':'')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" aria-label="Additional instruction" autocomplete="off">'+btn('pin','pcToggleDirective()','Directives','pc-tb-pin')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
 }
 window.pcToggleMode=()=>{tbMode=isNsfw()?'sfw':'nsfw';tbSelected=[];tbEditMode=false;tbActiveGroup=getVisibleGroups()[0]?.id||'__recent__';refreshPrompt();renderToolbar();};
 window.pcOpenHub=()=>openMainHub();
@@ -391,11 +455,11 @@ function updateToolbarTag(group,oldTag,newTag){
  }
  saveStore();return true;
 }
-function placeTagPopup(popup,el){
+function placeTagPopup(popup,el,above=false){
  popup.setAttribute('data-pc-theme',currentTheme());document.body.append(popup);popup.style.position='fixed';bindToolbarGestures(popup);
  const r=el.getBoundingClientRect(),vv=window.visualViewport,x0=vv?.offsetLeft||0,y0=vv?.offsetTop||0,w=vv?.width||window.innerWidth,h=vv?.height||window.innerHeight,m=8;
  const left=Math.max(x0+m,Math.min(r.left,x0+w-popup.offsetWidth-m));
- const top=Math.max(y0+m,Math.min(r.bottom+4+popup.offsetHeight>y0+h-m?r.top-popup.offsetHeight-4:r.bottom+4,y0+h-popup.offsetHeight-m));
+ const top=Math.max(y0+m,Math.min(above||r.bottom+4+popup.offsetHeight>y0+h-m?r.top-popup.offsetHeight-4:r.bottom+4,y0+h-popup.offsetHeight-m));
  Object.assign(popup.style,{left:left+'px',top:top+'px',zIndex:'2147483646'});
 }
 function pcShowTagEdit(el,group,tag,remove=false){
@@ -424,7 +488,7 @@ function pcShowMiniPopup(el, tag, group) {
 function pcHideMiniPopup() { document.getElementById('pc-tb-mini-popup')?.remove();  }
 
 function renderToolbarSelected(){
- const area=document.getElementById('pc-tb-selected-area'),wrap=document.getElementById('pc-tb-selected-wrap');if(!area||!wrap)return;
+ syncToolbarFeedback(); const area=document.getElementById('pc-tb-selected-area'),wrap=document.getElementById('pc-tb-selected-wrap');if(!area||!wrap)return;
  area.classList.toggle('show',!!tbSelected.length);wrap.replaceChildren();
  tbSelected.forEach((s,i)=>{const b=document.createElement('button');b.type='button';b.className='pc-tb-sel-chip';b.innerHTML=html(s.tag)+'<span class="pc-tb-role">'+roleIcon(s.role)+'</span>'+icon('x',11);b.title='Remove '+s.tag;b.onclick=()=>{tbSelected.splice(i,1);renderToolbarTags();renderToolbarSelected();};wrap.append(b);});
 }
@@ -446,18 +510,56 @@ function installSendGestureGuard(){
  document.addEventListener('touchstart',e=>{if(isSend(e))suppressSendUntil=0;},{capture:true,passive:true});
  document.addEventListener('click',e=>{if(Date.now()<suppressSendUntil&&isSend(e)){e.preventDefault();e.stopImmediatePropagation();}},true);
 }
+function syncToolbarFeedback(){
+ const pick=sel=>document.querySelector?.('#'+TOOLBAR_ID+' '+sel);
+ const pin=pick('.pc-tb-pin'), wave=pick('.pc-tb-emotion'), psst=pick('.pc-tb-psst'), apply=pick('.pc-tb-apply');
+ function state(el,on,ic,fill=false){
+   if(!el)return;const prev=el.getAttribute('aria-pressed')==='true';el.classList.toggle('active',on);el.setAttribute('aria-pressed',String(on));
+   if(prev!==on||!el.querySelector('svg')){el.innerHTML=icon(ic,15,fill&&on);el.classList.remove('pc-state-pop');void el.offsetWidth;el.classList.add('pc-state-pop');}
+ }
+ state(pin,activeDirectives().size>0,'pin',true);
+ state(wave,getActiveEmotionPrompts().length>0,'waves');
+ state(psst,psstEnabled,'psst');
+ if(apply){
+   const ready=!!document.getElementById('pc-tb-input')?.value.trim()||tbSelected.length>0||persistentReady();
+   const status=applying?'busy':applyFeedback|| (ready?'ready':'idle');
+   if(apply.dataset.state!==status){apply.dataset.state=status;apply.innerHTML=icon(status==='busy'?'loader':status==='done'?'doublecheck':status==='error'?'x':'check',16);}
+   apply.disabled=applying;apply.setAttribute('aria-busy',String(applying));
+ }
+}
+function markApplyResult(result){
+ applyFeedback=result;if(applyFeedbackTimer)clearTimeout(applyFeedbackTimer);
+ applyFeedbackTimer=setTimeout(()=>{applyFeedback='';syncToolbarFeedback();},750);
+}
+window.pcToggleEmotionPopup=(event,anchor)=>{
+ event?.stopPropagation();const existing=document.getElementById('pc-tb-mini-popup');
+ if(existing?.classList.contains('pc-emotion-popup')){pcHideMiniPopup();return;}
+ pcHideMiniPopup();
+ const popup=document.createElement('div');popup.id='pc-tb-mini-popup';popup.className='pc-tb-mini-popup pc-emotion-popup';
+ const draw=()=>{
+   popup.replaceChildren();
+   for(const e of getStore().config.emotions){
+      const b=document.createElement('button');b.type='button';b.className='pc-emotion-tag';b.textContent=e.name;b.setAttribute('aria-pressed',String(activeEmotions.has(e.id)));
+      b.onclick=ev=>{ev.stopPropagation();emotionChange('toggle',e.id);b.setAttribute('aria-pressed',String(activeEmotions.has(e.id)));};popup.append(b);
+   }
+   if(!getStore().config.emotions.length){const em=document.createElement('span');em.className='pc-emotion-empty';em.textContent='등록된 감정 없음';popup.append(em);}
+   const reset=document.createElement('button');reset.type='button';reset.className='pc-emotion-reset';reset.innerHTML=icon('reset',13);reset.title='Clear emotions';reset.setAttribute('aria-label','Clear emotions');reset.onclick=ev=>{ev.stopPropagation();emotionChange('clear');draw();};popup.append(reset);
+ };
+ draw();placeTagPopup(popup,anchor,true);
+};
+window.pcTogglePsst=()=>setPsst(!psstEnabled);
 function renderToolbar(){
  const prev=document.getElementById('pc-tb-input')?.value||'';
  removeToolbar(); if(!getStore().config.toolbarEnabled)return;
  const div=document.createElement('div');div.innerHTML=buildToolbarHTML();const el=div.firstElementChild;
  const form=document.getElementById('send_form');if(form)form.before(el);else document.body.append(el);
- el.querySelector('#pc-tb-input').value=prev;
+ el.querySelector('#pc-tb-input').value=prev;el.querySelector('#pc-tb-input').addEventListener('input',syncToolbarFeedback);
  bindToolbarGestures(el);
  el.querySelectorAll('[data-gid]').forEach(b=>b.onclick=()=>pcSwitchTab(b.dataset.gid));
  el.querySelectorAll('[data-mid]').forEach(b=>b.onclick=()=>{const id=b.dataset.mid;activeModes.has(id)?activeModes.delete(id):activeModes.add(id);b.classList.toggle('active',activeModes.has(id));b.setAttribute('aria-pressed',String(activeModes.has(id)));refreshPrompt();});
- renderToolbarTags();renderToolbarSelected();document.addEventListener('click',pcDocClick);
+ renderToolbarTags();renderToolbarSelected();syncToolbarFeedback();document.addEventListener('click',pcDocClick);
 }
-function pcDocClick(e){const p=document.getElementById('pc-tb-mini-popup');if(p&&!p.contains(e.target)&&!e.target.closest('.pc-tb-tag'))pcHideMiniPopup();}
+function pcDocClick(e){const p=document.getElementById('pc-tb-mini-popup');if(!p||p.contains(e.target))return;if(p.classList.contains('pc-emotion-popup')){if(!e.target.closest('.pc-tb-emotion'))pcHideMiniPopup();}else if(!e.target.closest('.pc-tb-tag'))pcHideMiniPopup();}
 function removeToolbar(){pcHideMiniPopup();document.getElementById(TOOLBAR_ID)?.remove();document.removeEventListener('click',pcDocClick);}
 window.pcTbCollapse=()=>{tbCollapsed=!tbCollapsed;renderToolbar();};
 window.pcSwitchTab=(id)=>{tbActiveGroup=id;pcHideMiniPopup();document.querySelectorAll('.pc-tb-tab').forEach(t=>t.classList.toggle('active',t.dataset.gid===id));renderToolbarTags();};
@@ -479,9 +581,9 @@ window.pcTbApply=async()=>{
  if(applying)return;
  const text=document.getElementById('pc-tb-input')?.value.trim()||'',tags=tbSelected.map(x=>({...x}));
  const parts=tags.map(s=>buildRoleInstruction(s.tag,s.role));if(text)parts.push(text);
- const persistent=getStore().config.toolbarEnabled&&(activeDirectives().size>0||getActiveModePrompts().length>0);
+ const persistent=persistentReady();
  if(!parts.length&&!persistent)return;
- applying=true;const btn=document.querySelector('.pc-tb-apply');if(btn)btn.disabled=true;
+ applying=true;applyFeedback='';if(applyFeedbackTimer)clearTimeout(applyFeedbackTimer);syncToolbarFeedback();
  try{
    const {setExtensionPrompt,generate}=ctx();
    // Persistent instructions and modes are already injected separately; don't duplicate them.
@@ -489,13 +591,13 @@ window.pcTbApply=async()=>{
    setExtensionPrompt(MODULE_NAME+'_action',parts.length?'Apply the following instructions in your next response, staying in character:\n'+parts.join('\n'):'',1,0);
    await generate('normal',{});
    if(parts.length){pushRecentCombo({tags,inputText:text});saveStore();}
-   window.pcTbReset();
+   window.pcTbReset();markApplyResult('done');
  }
- catch(e){console.error('[PC] apply',e);}
- finally{applying=false;try{ctx().setExtensionPrompt(MODULE_NAME+'_action','',1,0);}catch{}if(btn)btn.disabled=false;}
+ catch(e){console.error('[PC] apply',e);markApplyResult('error');}
+ finally{applying=false;try{ctx().setExtensionPrompt(MODULE_NAME+'_action','',1,0);}catch{}syncToolbarFeedback();}
 };
 window.pcTbClose=()=>window.__PC_TOOLBAR_TOGGLE__(false);
-window.__PC_TOOLBAR_TOGGLE__=enabled=>{getStore().config.toolbarEnabled=enabled;if(!enabled){tbMode='sfw';activeModes.clear();tbSelected=[];tbEditMode=false;removeToolbar();}else renderToolbar();saveStore();refreshPrompt();};
+window.__PC_TOOLBAR_TOGGLE__=enabled=>{getStore().config.toolbarEnabled=enabled;if(!enabled){tbMode='sfw';activeModes.clear();activeEmotions.clear();psstEnabled=false;tbSelected=[];tbEditMode=false;removeToolbar();}else renderToolbar();saveStore();refreshPrompt();};
 function addWandMenuItem(){
  const menu=document.getElementById('extensionsMenu');if(!menu||menu.querySelector('#pc-wand-btn'))return;
  const item=document.createElement('div');item.id='pc-wand-btn';item.className='list-group-item flex-container flexGap5';item.setAttribute('role','button');item.tabIndex=0;
@@ -523,7 +625,7 @@ function openMainHub(screen='home'){
   __PC_SAVE__:saveStore,__PC_REFRESH_PROMPT__:refreshPrompt,
   __PC_TOOLBAR_TOGGLE__:window.__PC_TOOLBAR_TOGGLE__,__PC_ICON__:icon,__PC_UID__:uid,
   __PC_DIRECTIVE_STATE__:directiveState,__PC_DIRECTIVE_CHANGE__:directiveChange,__PC_THEME__:setTheme,
-  __PC_SCREEN__:screen,__PC_RESIZE__:(height)=>{if(Number.isFinite(height)&&height>0){wantedHeight=height;resize();}},
+  __PC_EMOTION_CHANGE__:emotionChange,__PC_PSST_DEFAULT__:DEFAULT_PSST_PROMPT,__PC_SCREEN__:screen,__PC_RESIZE__:(height)=>{if(Number.isFinite(height)&&height>0){wantedHeight=height;resize();}},
  };
  const supportsDialog=typeof HTMLDialogElement!=='undefined'&&typeof HTMLDialogElement.prototype.showModal==='function';
  const overlay=document.createElement(supportsDialog?'dialog':'div');overlay.id=POPUP_ID;
@@ -549,6 +651,59 @@ function closeMainHub(){
 // ═══════════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════════
+// Psst comments are display-only; strip completed blocks from the generation copy.
+function psstBlocks(text){return [...String(text??'').matchAll(/\[psst\]([\s\S]*?)\[\/psst\]/gi)];}
+function stripPsst(text){return String(text??'').replace(/\[psst\][\s\S]*?\[\/psst\]/gi,'').trimEnd();}
+window.pcPsstIntercept=async function(chat,contextSize,abort,type){
+ if(Array.isArray(chat))for(let i=0;i<chat.length;i++){
+   const m=chat[i];if(!m||m.is_user||m.is_system||typeof m.mes!=='string'||!psstBlocks(m.mes).length)continue;
+   // Clone the entry, never mutate the actual stored message object.
+   chat[i]={...m,mes:stripPsst(m.mes)};
+ }
+ try{ctx().setExtensionPrompt(MODULE_NAME+'_psst',psstPromptFor(type),1,0);}catch(e){console.warn('[PC] Psst injection',e);}
+};
+function decoratePsstMessage(root){
+ const walker=document.createTreeWalker(root,4);
+ const nodes=[];let n,total='';
+ while((n=walker.nextNode())){
+   if(n.parentElement?.closest('.pc-psst-bubble'))continue;
+   nodes.push({n,start:total.length});total+=n.nodeValue||'';
+ }
+ const matches=psstBlocks(total);if(!matches.length)return;
+ const text=matches[0][1].trim().replace(/\s+/g,' ');
+ // Remove markers from the rendered DOM without rewriting the normal Markdown or raw chat.
+ const locate=(pos,end=false)=>{
+   for(const item of nodes){const limit=item.start+(item.n.nodeValue||'').length;if(pos<limit||(pos===limit&&end))return [item.n,pos-item.start];}
+   return nodes.length?[nodes.at(-1).n,nodes.at(-1).n.nodeValue.length]:null;
+ };
+ for(const m of matches.slice().reverse()){
+   const a=locate(m.index),b=locate(m.index+m[0].length,true);if(!a||!b)continue;
+   const range=document.createRange();range.setStart(...a);range.setEnd(...b);range.deleteContents();
+ }
+ root.querySelectorAll('.pc-psst-bubble').forEach(e=>e.remove());
+ if(!text)return;
+ const bubble=document.createElement('div');bubble.className='pc-psst-bubble';bubble.setAttribute('data-pc-theme',currentTheme());
+ const cloud=document.createElement('span');cloud.className='pc-psst-cloud';cloud.innerHTML=icon('cloud',14);
+ const msg=document.createElement('span');msg.className='pc-psst-text';msg.textContent=text;
+ bubble.append(cloud,msg);root.append(bubble);
+}
+let psstObserver=null,psstObservedChat=null,psstRenderQueued=false;
+function queuePsstRender(){
+ if(psstRenderQueued||typeof requestAnimationFrame!=='function')return;
+ psstRenderQueued=true;requestAnimationFrame(()=>{
+   psstRenderQueued=false;const chat=document.getElementById('chat');if(!chat)return;
+   for(const root of chat.querySelectorAll('.mes[is_user="false"]:not([is_system="true"]) .mes_text')){
+     if(!/\[psst\]/i.test(root.textContent||''))continue;
+     try{decoratePsstMessage(root);}catch(e){console.warn('[PC] Psst render',e);}
+   }
+ });
+}
+function installPsstRendering(){
+ if(typeof MutationObserver==='undefined')return;
+ const chat=document.getElementById('chat');if(!chat||chat===psstObservedChat)return;
+ psstObserver?.disconnect();psstObservedChat=chat;
+ psstObserver=new MutationObserver(queuePsstRender);psstObserver.observe(chat,{childList:true,subtree:true,characterData:true});queuePsstRender();
+}
 function registerQuickCommands(){
  const {SlashCommandParser,SlashCommand,SlashCommandArgument,ARGUMENT_TYPE}=ctx();
  if(!SlashCommandParser?.addCommandObject||!SlashCommand?.fromProps)return;
@@ -570,9 +725,11 @@ function registerQuickCommands(){
  for(const event of ['APP_READY','APP_INITIALIZED'])if(event_types[event])eventSource.on(event_types[event],addWandMenuItem);
  const ensureWand=e=>{if(e.target.closest?.('#extensionsMenuButton,#extensionsMenu,#extensions_menu_button')){addWandMenuItem();setTimeout(addWandMenuItem,100);}};
  document.addEventListener('pointerdown',ensureWand,true);document.addEventListener('click',ensureWand,true);
- eventSource.on(event_types.MESSAGE_RECEIVED,refreshPrompt);
- eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbEditMode=false;tbMode='sfw';activeModes.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
+ eventSource.on(event_types.MESSAGE_RECEIVED,()=>{refreshPrompt();installPsstRendering();queuePsstRender();});
+ for(const key of ['CHARACTER_MESSAGE_RENDERED','MESSAGE_SWIPED','MESSAGE_UPDATED','APP_READY','APP_INITIALIZED'])if(event_types[key])eventSource.on(event_types[key],()=>{installPsstRendering();queuePsstRender();});
+ eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbEditMode=false;tbMode='sfw';activeModes.clear();activeEmotions.clear();psstEnabled=false;const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();installPsstRendering();queuePsstRender();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.5 loaded');
+ installPsstRendering();
+ console.log('[PC] v4.0.6 loaded');
 })();

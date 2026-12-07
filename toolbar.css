@@ -62,3 +62,37 @@ dialog#pc-popup-overlay::backdrop{background:transparent}
 #pc-nsfw-toolbar .pc-tb-tag,#pc-nsfw-toolbar .pc-tb-sel-chip,#pc-nsfw-toolbar .pc-tb-combo-chip{border-radius:4px}
 #pc-popup-overlay[data-pc-theme="black"] #pc-iframe{color-scheme:dark}
 #pc-popup-overlay:not([data-pc-theme="black"]) #pc-iframe{color-scheme:light}
+
+/* Compact top row: keep the new controls within the same one-line toolbar. */
+#pc-nsfw-toolbar .pc-tb-topbar{gap:2px;padding:1px 5px}
+#pc-nsfw-toolbar .pc-tb-topbar .pc-tb-icon-btn{flex:0 0 24px;width:24px;height:24px;min-height:0;min-width:0}
+#pc-nsfw-toolbar .pc-tb-topbar svg{width:14px;height:14px}
+#pc-nsfw-toolbar .pc-tb-topbar .pc-peach{font-size:14px}
+#pc-nsfw-toolbar .pc-tb-topbar .pc-tb-line{height:12px}
+#pc-nsfw-toolbar .pc-tb-pin.active,#pc-nsfw-toolbar .pc-tb-emotion.active,#pc-nsfw-toolbar .pc-tb-psst.active{color:var(--pc-sage-ink)}
+#pc-nsfw-toolbar .pc-tb-psst.active{background:var(--pc-sage);border-radius:4px}
+#pc-nsfw-toolbar .pc-tb-apply[data-state="ready"],#pc-nsfw-toolbar .pc-tb-apply[data-state="done"],#pc-nsfw-toolbar .pc-tb-apply[data-state="busy"]{color:var(--pc-sage-ink);background:var(--pc-sage);border-radius:4px}
+#pc-nsfw-toolbar .pc-tb-apply[data-state="error"]{color:#a95e5e;background:var(--pc-soft);border-radius:4px}
+#pc-nsfw-toolbar .pc-tb-apply[data-state="busy"] svg{animation:pc-spin .75s linear infinite}
+#pc-nsfw-toolbar .pc-tb-pin.pc-state-pop svg{animation:pc-pin .23s ease-out}
+#pc-nsfw-toolbar .pc-tb-emotion.pc-state-pop svg{animation:pc-wave .25s ease-out}
+#pc-nsfw-toolbar .pc-tb-psst.pc-state-pop svg{animation:pc-wave .23s ease-out}
+@keyframes pc-spin{to{transform:rotate(360deg)}}
+@keyframes pc-pin{0%{transform:rotate(-22deg) scale(.88)}100%{transform:rotate(0) scale(1)}}
+@keyframes pc-wave{0%,100%{transform:translateY(0)}40%{transform:translateY(-2px)}70%{transform:translateY(1px)}}
+@media(prefers-reduced-motion:reduce){#pc-nsfw-toolbar .pc-tb-icon-btn svg{animation:none!important}}
+@media(max-width:280px){#pc-nsfw-toolbar .pc-tb-topbar{gap:1px;padding:1px 2px}#pc-nsfw-toolbar .pc-tb-topbar .pc-tb-icon-btn{flex-basis:22px;width:22px}}
+
+#pc-tb-mini-popup.pc-emotion-popup{width:max-content;max-width:min(300px,calc(100vw - 16px));max-height:min(135px,32dvh);overflow:auto;overscroll-behavior:contain;touch-action:pan-y;gap:3px;padding:4px;align-items:center;align-content:flex-start;border-radius:5px}
+#pc-tb-mini-popup .pc-emotion-tag{display:inline-flex;align-items:center;justify-content:center;max-width:100%;overflow-wrap:anywhere;white-space:normal;padding:4px 7px;min-height:25px;border:1px solid var(--pc-line);border-radius:3px;background:var(--pc-bg);color:var(--pc-ink);font-size:11px}
+#pc-tb-mini-popup .pc-emotion-tag[aria-pressed="true"]{background:var(--pc-sage);color:var(--pc-sage-ink);border-color:var(--pc-sage-line)}
+#pc-tb-mini-popup .pc-emotion-reset{display:inline-flex;align-items:center;justify-content:center;width:27px;height:25px;background:none;border:0;color:var(--pc-muted);padding:0}
+.pc-emotion-empty{font-size:11px;color:var(--pc-muted)}
+
+/* Display-only, non-canonical aside kept below the narrative. */
+#chat .mes_text .pc-psst-bubble{--aside-bg:#f2f3f4;--aside-fg:#62666b;display:flex;align-items:flex-start;gap:5px;width:fit-content;max-width:90%;margin:7px 0 2px auto;padding:5px 9px;border-radius:13px;background:var(--aside-bg);color:var(--aside-fg);font-family:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;font-size:11px!important;line-height:1.45!important;text-align:left;font-style:italic;white-space:normal;overflow-wrap:anywhere}
+#chat .mes_text .pc-psst-bubble[data-pc-theme="sage"]{--aside-bg:#eaf0e7;--aside-fg:#63735e}
+#chat .mes_text .pc-psst-bubble[data-pc-theme="mist"]{--aside-bg:#e0e8f0;--aside-fg:#51667d}
+#chat .mes_text .pc-psst-bubble[data-pc-theme="black"]{--aside-bg:#343638;--aside-fg:#dededc}
+#chat .mes_text .pc-psst-cloud{display:inline-flex;align-items:center;flex:none;padding-top:1px}
+#chat .mes_text .pc-psst-text{font-size:inherit!important;color:inherit;line-height:inherit!important}
