@@ -61,6 +61,9 @@ function getPersonaStore(){
 function uid(){return globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2);}
 function saveStore(){ctx().saveSettingsDebounced();}
 const activeModes=new Set();
+function getActiveModePrompts(){
+ return getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>String(m.prompt??'').trim()).filter(Boolean);
+}
 const activeByCharacter=new Map();
 function activeDirectives(){
  const key=getCharKey();if(!activeByCharacter.has(key))activeByCharacter.set(key,new Set());
@@ -86,7 +89,7 @@ function directiveChange(action,text,newText){
    old.text=newText;if(a.delete(text))a.add(newText);
    d.recentDirectives=d.recentDirectives.filter(x=>x!==text&&x!==newText);
  }
- saveStore();refreshPrompt();renderDirectiveChips();return true;
+ saveStore();refreshPrompt();return true;
 }
 function currentTheme(){return getStore().config.theme;}
 function setTheme(theme){
@@ -106,7 +109,7 @@ function refreshPrompt(){
     setExtensionPrompt(MODULE_NAME,facts.length?'[Profile]\nTreat these as background facts. Maintain consistency; mention details only when naturally relevant. Never redirect a scene merely to mention them.\n'+facts.join('\n'):'',3,0);
     const privateFacts=enabled&&isNsfw()?[u.privateDetails&&'User: '+u.privateDetails,ch.charErogenous&&'Character: '+ch.charErogenous,ch.charPreferences&&'Character preferences and boundaries: '+ch.charPreferences].filter(Boolean):[];
     setExtensionPrompt(MODULE_NAME+'_sex',privateFacts.length?'[Contextual private profile]\nReference these details only when relevant to the existing scene. Do not initiate or redirect the scene because of this profile.\n'+privateFacts.join('\n'):'',1,0);
-    const modes=enabled?getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>m.prompt).filter(Boolean):[];
+    const modes=enabled?getActiveModePrompts():[];
     setExtensionPrompt(MODULE_NAME+'_custom',modes.join('\n\n'),1,0);
     const ds=enabled?[...activeDirectives()]:[];
     setExtensionPrompt(MODULE_NAME+'_directive',ds.join('\n'),1,0);
@@ -236,7 +239,7 @@ function buildToolbarHTML(){
  const modes=st.config.customModes.filter(m=>m.scope==='both'||m.scope===tbMode).slice(0,4);
  const btn=(ic,fn,label,extra='')=>'<button type="button" class="pc-tb-icon-btn '+extra+'" title="'+html(label)+'" aria-label="'+html(label)+'" onclick="'+fn+'">'+icon(ic)+'</button>';
  const tabs=[{id:'__recent__',label:icon('history',13)},{id:'__fav__',label:icon('star',13)},...gs.map(g=>({id:g.id,label:html(g.label)}))].map(g=>'<button type="button" class="pc-tb-tab'+(g.id===tbActiveGroup?' active':'')+'" data-gid="'+html(g.id)+'">'+g.label+'</button>').join('');
- return '<div id="'+TOOLBAR_ID+'" data-pc-theme="'+currentTheme()+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('edit','pcToggleEdit()','Edit tags',tbEditMode?'active':'')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div id="pc-tb-directive-chips" class="pc-tb-directive-chips" hidden></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" aria-label="Additional instruction" autocomplete="off">'+btn('pin','pcToggleDirective()','Directives',activeDirectives().size?'active':'')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
+ return '<div id="'+TOOLBAR_ID+'" data-pc-theme="'+currentTheme()+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('edit','pcToggleEdit()','Edit tags',tbEditMode?'active':'')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" aria-label="Additional instruction" autocomplete="off">'+btn('pin','pcToggleDirective()','Directives')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
 }
 window.pcToggleMode=()=>{tbMode=isNsfw()?'sfw':'nsfw';tbSelected=[];tbEditMode=false;tbActiveGroup=getVisibleGroups()[0]?.id||'__recent__';refreshPrompt();renderToolbar();};
 window.pcOpenHub=()=>openMainHub();
@@ -452,23 +455,12 @@ function renderToolbar(){
  bindToolbarGestures(el);
  el.querySelectorAll('[data-gid]').forEach(b=>b.onclick=()=>pcSwitchTab(b.dataset.gid));
  el.querySelectorAll('[data-mid]').forEach(b=>b.onclick=()=>{const id=b.dataset.mid;activeModes.has(id)?activeModes.delete(id):activeModes.add(id);b.classList.toggle('active',activeModes.has(id));b.setAttribute('aria-pressed',String(activeModes.has(id)));refreshPrompt();});
- renderToolbarTags();renderToolbarSelected();renderDirectiveChips();document.addEventListener('click',pcDocClick);
+ renderToolbarTags();renderToolbarSelected();document.addEventListener('click',pcDocClick);
 }
 function pcDocClick(e){const p=document.getElementById('pc-tb-mini-popup');if(p&&!p.contains(e.target)&&!e.target.closest('.pc-tb-tag'))pcHideMiniPopup();}
 function removeToolbar(){pcHideMiniPopup();document.getElementById(TOOLBAR_ID)?.remove();document.removeEventListener('click',pcDocClick);}
 window.pcTbCollapse=()=>{tbCollapsed=!tbCollapsed;renderToolbar();};
 window.pcSwitchTab=(id)=>{tbActiveGroup=id;pcHideMiniPopup();document.querySelectorAll('.pc-tb-tab').forEach(t=>t.classList.toggle('active',t.dataset.gid===id));renderToolbarTags();};
-function renderDirectiveChips(){
- const area=document.getElementById('pc-tb-directive-chips');if(!area)return;
- const list=[...activeDirectives()];area.hidden=!list.length;area.replaceChildren();
- for(const text of list){
-   const chip=document.createElement('button');chip.type='button';chip.className='pc-tb-directive-chip';
-   chip.innerHTML=icon('pin',11)+'<span>'+html(text)+'</span>'+icon('x',11);
-   chip.title='Unpin: '+text;chip.setAttribute('aria-label','Unpin '+text);
-   chip.onclick=()=>directiveChange('unpin',text);area.append(chip);
- }
- const pin=document.querySelector('#pc-nsfw-toolbar [title="Directives"]');pin?.classList.toggle('active',!!list.length);
-}
 window.pcToggleDirective=()=>{const inp=document.getElementById('pc-tb-input'),t=inp?.value.trim();if(t){inp.value='';directiveChange('pin',t);}else openMainHub('directives');};
 window.pcTbReset=()=>{tbSelected=[];pcHideMiniPopup();const i=document.getElementById('pc-tb-input');if(i)i.value='';renderToolbarTags();renderToolbarSelected();};
 function buildRoleInstruction(tag, role) {
@@ -486,9 +478,19 @@ function buildRoleInstruction(tag, role) {
 window.pcTbApply=async()=>{
  if(applying)return;
  const text=document.getElementById('pc-tb-input')?.value.trim()||'',tags=tbSelected.map(x=>({...x}));
- const parts=tags.map(s=>buildRoleInstruction(s.tag,s.role));if(text)parts.push(text);if(!parts.length)return;
+ const parts=tags.map(s=>buildRoleInstruction(s.tag,s.role));if(text)parts.push(text);
+ const persistent=getStore().config.toolbarEnabled&&(activeDirectives().size>0||getActiveModePrompts().length>0);
+ if(!parts.length&&!persistent)return;
  applying=true;const btn=document.querySelector('.pc-tb-apply');if(btn)btn.disabled=true;
- try{const {setExtensionPrompt,generate}=ctx();setExtensionPrompt(MODULE_NAME+'_action','Apply the following instructions in your next response, staying in character:\n'+parts.join('\n'),1,0);await generate('normal',{});pushRecentCombo({tags,inputText:text});saveStore();window.pcTbReset();}
+ try{
+   const {setExtensionPrompt,generate}=ctx();
+   // Persistent instructions and modes are already injected separately; don't duplicate them.
+   refreshPrompt();
+   setExtensionPrompt(MODULE_NAME+'_action',parts.length?'Apply the following instructions in your next response, staying in character:\n'+parts.join('\n'):'',1,0);
+   await generate('normal',{});
+   if(parts.length){pushRecentCombo({tags,inputText:text});saveStore();}
+   window.pcTbReset();
+ }
  catch(e){console.error('[PC] apply',e);}
  finally{applying=false;try{ctx().setExtensionPrompt(MODULE_NAME+'_action','',1,0);}catch{}if(btn)btn.disabled=false;}
 };
@@ -572,5 +574,5 @@ function registerQuickCommands(){
  eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbEditMode=false;tbMode='sfw';activeModes.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.4 loaded');
+ console.log('[PC] v4.0.5 loaded');
 })();
