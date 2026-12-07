@@ -78,7 +78,7 @@ export function render() {
       const cg        = gs2.config.sfwCustomGroups?.find(cg => cg.id===g.id);
       const base      = isDefault ? [] : (cg?.tags||[]);
       return { id:g.id, label:g.label, tags:[...base.filter(t=>!deleted.includes(t)), ...custom] };
-    })};
+    }),tagVariants:gs2.config.tagVariants.sfw};
     const json=JSON.stringify(data,null,2); if(navigator.clipboard?.writeText) navigator.clipboard.writeText(json).then(()=>showToast('클립보드에 복사됨 ✓')).catch(()=>prompt('JSON 복사',json)); else prompt('JSON 복사',json);
   };
 
@@ -103,6 +103,7 @@ export function render() {
           const existing = [...(gs2.config.sfwCustomTags[ig.id]||[])];
           (ig.tags||[]).forEach(t => { if (!existing.includes(t)) gs2.config.sfwCustomTags[ig.id].push(t); });
         });
+        mergeImportedVariants(gs2.config.tagVariants.sfw,data.tagVariants);
         if (saveStore) saveStore();
         showToast('가져오기 완료 ✓');
         sfwRenderSidebar(); sfwRenderTags();
@@ -270,6 +271,7 @@ function sfwReorder(from,to){
 }
 
 function sfwRenderTags() {
+  document.getElementById("pc-variant-editor")?.remove();
   const tagArea = document.getElementById('sfw-tag-area');
   const header  = document.getElementById('sfw-header-label');
   if (!tagArea||!header) return;
@@ -313,7 +315,7 @@ function sfwRenderTags() {
       else { gs.config.sfwCustomTags[sfwActiveGroup]=(gs.config.sfwCustomTags[sfwActiveGroup]||[]).filter(t=>t!==tag); if(cg) cg.tags=cg.tags.filter(t=>t!==tag); }
       if (saveStore) saveStore(); sfwRenderTags();
     };
-    chip.appendChild(label); chip.appendChild(fav); chip.appendChild(xBtn);
+    chip.appendChild(label); if(sfwActiveGroup!=='__fav__')chip.appendChild(variantSettingsButton('sfw',sfwActiveGroup,tag,sfwRenderTags)); chip.appendChild(fav); chip.appendChild(xBtn);
     wrap.appendChild(chip);
   });
 

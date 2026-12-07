@@ -141,7 +141,7 @@ export function render() {
         const customFiltered = custom.filter(t => !base.includes(t));
         return { id: g.id, label: g.label, tags: [...base, ...customFiltered] };
       }),
-      favoriteTags: gs.config.favoriteTags || []
+      favoriteTags: gs.config.favoriteTags || [], tagVariants: gs.config.tagVariants.nsfw
     };
     const json = JSON.stringify(exportData, null, 2);
 
@@ -207,6 +207,7 @@ export function render() {
         if (data.favoriteTags && Array.isArray(data.favoriteTags)) {
           data.favoriteTags.forEach(t => { if (!gs.config.favoriteTags.includes(t)) gs.config.favoriteTags.push(t); });
         }
+        mergeImportedVariants(gs.config.tagVariants.nsfw,data.tagVariants);
         if (saveStore) saveStore();
         showToast('가져오기 완료 ✓');
         renderSidebar(); renderTags();
@@ -441,6 +442,7 @@ function tbsReorder(fromIdx, toIdx) {
 
 // ── 태그 렌더 ──
 function renderTags() {
+  document.getElementById("pc-variant-editor")?.remove();
   const tagArea = document.getElementById('tbs-tag-area');
   const header  = document.getElementById('tbs-header-label');
   if (!tagArea || !header) return;
@@ -523,7 +525,7 @@ function renderTags() {
       renderTags();
     };
 
-    chip.appendChild(label);
+    chip.appendChild(label); if(tbsActiveGroup!=='__fav__')chip.appendChild(variantSettingsButton('nsfw',tbsActiveGroup,tag,renderTags));
     chip.appendChild(fav);
     chip.appendChild(xBtn);
     wrap.appendChild(chip);

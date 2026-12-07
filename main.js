@@ -6,8 +6,8 @@ const uid=()=>p.__PC_UID__();
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function syncStore(){store=p.__PC_STORE__||{};}
 function closeApp(){p.__PC_CLOSE__?.();}
-const SCREENS={home:'home',profile:'profile','toolbar-settings':'toolbar-settings','sfw-settings':'sfw-settings',modes:'modes',directives:'directives',emotions:'emotions',psst:'psst'};
-const LABELS={home:'Peaches & Cream',profile:'Profile','toolbar-settings':'NSFW Tags','sfw-settings':'SFW Tags',modes:'Custom Modes',directives:'Directives',emotions:'Emotion Layer',psst:'Psst!'};
+const SCREENS={home:'home',profile:'profile','toolbar-settings':'toolbar-settings','sfw-settings':'sfw-settings',modes:'modes',directives:'directives',style:'style'};
+const LABELS={home:'Peaches & Cream',profile:'Profile','toolbar-settings':'NSFW Tags','sfw-settings':'SFW Tags',modes:'Custom Modes',directives:'Directives',style:'Style'};
 let nav=0;
 const router={current:'home',async go(id){
  if(!SCREENS[id])id='home';this.current=id;const n=++nav;
@@ -58,4 +58,42 @@ function syncCategoryArrows(prefix,groups,active){
  const i=groups.findIndex(g=>g.id===active);
  const l=document.getElementById(prefix+'-left'),r=document.getElementById(prefix+'-right');
  if(l)l.disabled=i<=0;if(r)r.disabled=i<0||i>=groups.length-1;
+}
+
+function variantEditor(mode,group,tag,refresh){
+ const area=document.getElementById('scroll-area'),cfg=p.__PC_GLOBAL_STORE__.config;
+ const key=JSON.stringify([group,tag]),map=cfg.tagVariants[mode];
+ let draft=structuredClone(map[key]||[]);
+ const editor=document.createElement('div');editor.className='pc-variant-editor';
+ document.getElementById('pc-variant-editor')?.remove();editor.id='pc-variant-editor';area.append(editor);
+ function draw(){
+  editor.replaceChildren();
+  const top=document.createElement('div');top.className='pc-section-head';const label=document.createElement('span');label.textContent=tag+' · Variations';top.append(label);
+  const add=document.createElement('button');add.type='button';add.className='pc-mini';add.innerHTML=icon('plus',14);add.title='Add variation';add.onclick=()=>{draft.push({id:uid(),name:'',prompt:''});draw();editor.querySelectorAll('input')[draft.length-1]?.focus();};top.append(add);editor.append(top);
+  draft.forEach((v,i)=>{
+   const block=document.createElement('div');block.className='pc-variant-edit-row';
+   block.innerHTML='<div class="pc-variant-edit-top"><input aria-label="Variation name" placeholder="하위 태그 이름" maxlength="40" value="'+esc(v.name)+'"><button class="pc-mini" title="Move up">'+icon('up',12)+'</button><button class="pc-mini" title="Move down">'+icon('down',12)+'</button><button class="pc-mini" title="Delete">'+icon('x',12)+'</button></div><textarea rows="2" placeholder="개별 프롬프트">'+esc(v.prompt)+'</textarea>';
+   const [up,down,del]=block.querySelectorAll('button');up.disabled=i===0;down.disabled=i===draft.length-1;
+   block.querySelector('input').oninput=e=>v.name=e.target.value;
+   block.querySelector('textarea').oninput=e=>v.prompt=e.target.value;
+   up.onclick=()=>{[draft[i-1],draft[i]]=[draft[i],draft[i-1]];draw();};down.onclick=()=>{[draft[i+1],draft[i]]=[draft[i],draft[i+1]];draw();};del.onclick=()=>{draft.splice(i,1);draw();};editor.append(block);
+  });
+  const footer=document.createElement('div');footer.className='pc-style-actions';footer.innerHTML='<button class="pc-mini" title="Cancel">'+icon('x')+'</button><button class="pc-mini" title="Save">'+icon('check')+'</button>';
+  const [cancel,save]=footer.querySelectorAll('button');cancel.onclick=()=>editor.remove();save.onclick=()=>{for(const v of draft){v.name=v.name.trim();v.prompt=v.prompt.trim();}if(draft.some(v=>!v.name||!v.prompt)||new Set(draft.map(v=>v.name)).size!==draft.length){showToast('이름과 프롬프트를 입력하고 중복을 제거하세요');return;}if(draft.length)map[key]=draft;else delete map[key];doSave();editor.remove();refresh();};editor.append(footer);
+ }
+ draw();editor.scrollIntoView?.({block:'nearest'});
+}
+function variantSettingsButton(mode,group,tag,refresh){
+ const b=document.createElement('button');b.type='button';b.className='pc-variant-settings';const count=p.__PC_GLOBAL_STORE__.config.tagVariants[mode]?.[JSON.stringify([group,tag])]?.length||0;b.innerHTML=icon('down',11)+(count?'<small>'+count+'</small>':'');b.title='Edit variations';b.setAttribute('aria-label',tag+' variations');b.onclick=e=>{e.stopPropagation();variantEditor(mode,group,tag,refresh);};return b;
+}
+
+function mergeImportedVariants(target,incoming){
+ if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))return;
+ for(const [key,rows] of Object.entries(incoming)){
+  let pair;try{pair=JSON.parse(key);}catch{continue;}
+  if(!Array.isArray(pair)||pair.length!==2||pair.some(v=>typeof v!=='string')||!Array.isArray(rows))continue;
+  const current=target[JSON.stringify(pair)]||[];
+  for(const v of rows){if(!v||typeof v.name!=='string'||typeof v.prompt!=='string'||!v.name.trim()||!v.prompt.trim()||current.some(x=>x.name===v.name.trim()))continue;current.push({id:uid(),name:v.name.trim().slice(0,40),prompt:v.prompt.trim()});}
+  if(current.length)target[JSON.stringify(pair)]=current;
+ }
 }
