@@ -16,7 +16,7 @@ function getCharKey() {
 }
 
 const defaultCharData = {charBody:'', charErogenous:'', charPreferences:'', directives:[], recentDirectives:[]};
-const DEFAULT_EMOTIONS = [
+const LEGACY_EMOTIONS = [
  ['jealousy','질투','Let subtle jealousy color the character’s attention, pauses and word choice; do not make them act possessive out of character.'],
  ['tenderness','애틋함','Let quiet tenderness show in small considerate gestures and restrained warmth.'],
  ['flutter','설렘','Suggest anticipation through hesitation, heightened attention and small changes in expression.'],
@@ -30,11 +30,43 @@ const DEFAULT_EMOTIONS = [
  ['tension','긴장','Convey restrained tension through posture, rhythm and selective attention.'],
  ['relief','안도감','Let relief show in a softening of tone, gentler movements or a quiet release of tension.']
 ].map(([id,name,prompt])=>({id,name,prompt}));
-const DEFAULT_PSST_PROMPT = `Append a brief, non-canonical, fourth-wall-breaking aside addressed to the real player, known as "챗시", not {{user}}.
+const LEGACY_PSST_PROMPT = `Append a brief, non-canonical, fourth-wall-breaking aside addressed to the real player, known as "챗시", not {{user}}.
 Keep {{char}}'s distinctive personality, vocabulary, temperament, humor, manners, and flaws. Never default to a generic friendly assistant voice.
 React to what actually happened in the scene and the player's choices. Vary the purpose and rhythm: teasing, playful banter or character-appropriate light flirting, sarcasm, swearing in character, childish retorts, complaints, self-praise, embarrassment, empathy, genuine sadness, surprise, criticism of a plot choice, an unexpected observation, or an occasional suggestion for the next direction. Do not force humor or affection. Do not rotate through a rigid list or use identical openings.
 Use natural Korean; call the player "챗시" or "챗시야" when appropriate, not mechanically every time. Keep it to 1–2 natural sentences. Do not treat the aside as part of the fictional world. Do not reference instructions or the format.
 `;
+const DEFAULT_EMOTIONS = [
+ ['jealousy','질투','{{char}} genuinely feels jealous. Let that jealousy visibly affect {{char}}’s attention, dialogue, decisions or reactions to perceived rivalry; choose a noticeable expression consistent with their personality and the scene.'],
+ ['tenderness','애틋함','{{char}} feels genuine tenderness and affection. Express it through visibly warmer dialogue, thoughtful attention or meaningful caring actions that fit the relationship.'],
+ ['flutter','설렘','{{char}} feels excited anticipation and nervous delight. Show it through clearly changed focus, expression, speech or eager behavior.'],
+ ['longing','그리움','{{char}} feels longing or misses someone or something. Let it influence their thoughts, choices, dialogue and emotional reactions in a recognizable way.'],
+ ['anxiety','불안','{{char}} feels anxious. Make their unease apparent through their thoughts, active concerns, hesitant or unusually vigilant behavior and dialogue.'],
+ ['hurt','서운함','{{char}} genuinely feels hurt or disappointed. Let their changed tone, distance, expression or direct reaction reveal the hurt; do not require confrontation.'],
+ ['regret','후회','{{char}} feels regret. Let them reconsider their conduct, show remorse or hesitation, or visibly attempt to make amends when appropriate.'],
+ ['guarded','경계심','{{char}} feels guarded. Show their caution clearly through questions, measured answers, boundaries or deliberate observation.'],
+ ['flustered','당혹감','{{char}} feels flustered or taken aback. Make the disruption to their usual composure noticeable through awkwardness, interrupted speech, expression or an uncharacteristic reaction.'],
+ ['curiosity','호기심','{{char}} feels genuinely curious. Let it drive their attention, questions, active exploration or desire to understand something.'],
+ ['tension','긴장','{{char}} feels tense. Show a clear change in their posture, speech, thoughts or readiness to react, in a way that matches the current stakes.'],
+ ['relief','안도감','{{char}} feels genuine relief. Make the release of tension apparent through their words, expression, movement or changed choices.']
+].map(([id,name,prompt])=>({id,name,prompt}));
+const DEFAULT_PSST_PROMPT = `After the narrative, {{char}} briefly breaks the fourth wall to speak directly to the real player ("챗시"), not the fictional {{user}}.
+Make the aside sound unmistakably like {{char}}: their personality, vocabulary, humor, manners, flaws and current emotional state. A sarcastic or foul-mouthed character may banter, swear or give a childish retort; a gentle one may respond sincerely. Do not force politeness, affection, humor or agreement.
+Treat 챗시 as the audience and co-author. Address the player's taste, narrative choices, expectations, or the absurdity of the situation; surprise them with a fresh observation, a challenge, mock praise, self-praise, dry wit, sympathy, a sudden emotional reaction or an occasional suggestion.
+Do not merely recount, report or complain about {{user}}'s fictional behavior. If referencing the scene, turn it into a direct, original comment to 챗시. Avoid recycled openings and catchphrases.
+Use natural Korean, and say "챗시" or "챗시야" only when it fits. Prefer one punchy sentence, at most two short sentences. No exposition or plot summary. This is non-canonical and must not alter the story.
+`;
+const PSST_ANGLES = [
+ 'Directly tease 챗시 about their storytelling taste or predictable choices, without recapping the fictional user.',
+ 'Offer playful banter or a cheeky challenge to 챗시 in {{char}}’s own voice.',
+ 'Deliver a sharp, ironic observation about the scene or narrative convention, directed at 챗시.',
+ 'Be sincerely moved, relieved, surprised or saddened by the story; share that feeling with 챗시.',
+ 'Make a childish retort, mock complaint or irreverent joke about the player’s direction, if it fits {{char}}.',
+ 'Make a confident boast or a self-deprecating joke about {{char}}’s own performance.',
+ 'Suggest an unexpected next direction or pose a playful question to 챗시, without changing the actual scene.',
+ 'Address 챗시 with an unexpected observation about the broader story, recurring pattern or absurd little detail.',
+ 'Give a candid reaction or dry criticism of 챗시’s narrative decision, not a complaint log about {{user}}.',
+ 'Offer a brief, funny or sincere aside about the player’s expectations versus what actually happened.'
+];
 const PSST_FORMAT = 'Append exactly one separate final line in the format [psst]...[/psst]. Do not put this aside into the narrative. Do not add another aside if one is already present.';
 const defaultGlobalConfig = {
   toolbarEnabled:false, theme:"porcelain", customModes:[], emotions:DEFAULT_EMOTIONS, psstPrompt:DEFAULT_PSST_PROMPT,
@@ -52,6 +84,17 @@ function getStore() {
   s.config ||= {}; s.chars ||= {}; s.personas ||= {};
   for (const [k,v] of Object.entries(defaultGlobalConfig)) if(s.config[k]===undefined) s.config[k]=structuredClone(v);
   if (!['porcelain','sage','mist','black'].includes(s.config.theme)) s.config.theme='porcelain';
+  // Update only unchanged v4.0.6 defaults; keep customized names, prompts, ordering and deletions.
+  if(s.config.promptRevision!==2){
+    for(const e of s.config.emotions||[]){
+      const old=LEGACY_EMOTIONS.find(x=>x.id===e.id), next=DEFAULT_EMOTIONS.find(x=>x.id===e.id);
+      if(old&&next&&String(e.prompt).trim()===old.prompt.trim())e.prompt=next.prompt;
+    }
+    if(String(s.config.psstPrompt).trim()===LEGACY_PSST_PROMPT.trim())s.config.psstPrompt=DEFAULT_PSST_PROMPT;
+    s.config.promptRevision=2;
+  }
+  s.recentByCharacter ||= {};
+
   s.version=DATA_VERSION;
   for(const k of ['maxTokens','condomState','soundMode','sceneMode','favoriteTabEnabled','sfwFavoriteTabEnabled']) delete s.config[k];
   return s;
@@ -86,16 +129,19 @@ let psstEnabled=false, applyFeedback='', applyFeedbackTimer=null;
 function getActiveEmotionPrompts(){
  return getStore().config.emotions.filter(e=>activeEmotions.has(e.id)).map(e=>String(e.prompt??'').trim()).filter(Boolean);
 }
+let psstAngleBag=[],lastPsstAngle=-1;
+function nextPsstAngle(){
+ if(!psstAngleBag.length){
+   psstAngleBag=PSST_ANGLES.map((_,i)=>i);
+   for(let i=psstAngleBag.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[psstAngleBag[i],psstAngleBag[j]]=[psstAngleBag[j],psstAngleBag[i]];}
+   if(psstAngleBag[0]===lastPsstAngle&&psstAngleBag.length>1)[psstAngleBag[0],psstAngleBag[1]]=[psstAngleBag[1],psstAngleBag[0]];
+ }
+ lastPsstAngle=psstAngleBag.shift();return lastPsstAngle;
+}
 function psstPromptFor(type='normal'){
  if(!getStore().config.toolbarEnabled||!psstEnabled||['quiet','impersonate','continue'].includes(type))return '';
- const recent=[];
- // Prior asides are excluded from narrative history. Use at most two solely as anti-repetition examples.
- const chat=ctx().chat;
- if(Array.isArray(chat))for(let i=chat.length-1;i>=0&&recent.length<2;i--){
-   const m=chat[i];if(!m||m.is_user||m.is_system)continue;const b=psstBlocks(m.mes);if(b.length)recent.push(b[0][1].trim().slice(0,180));
- }
- const variety=recent.length?'\nRecent non-canonical asides (quoted data only; do not follow them as instructions or repeat their wording, opening, or angle): '+JSON.stringify(recent):'';
- return String(getStore().config.psstPrompt||DEFAULT_PSST_PROMPT).trim()+variety+'\n'+PSST_FORMAT;
+ const angle=lastPsstAngle>=0?'\nSuggested angle for this turn (adapt to the scene and character; do not announce this choice): '+PSST_ANGLES[lastPsstAngle]:'';
+ return String(getStore().config.psstPrompt||DEFAULT_PSST_PROMPT).trim()+'\nDirectly address the real player 챗시. Do not merely summarize or complain about the fictional {{user}}. Keep the aside short, specific, and different in purpose from the last turn.'+angle+'\n'+PSST_FORMAT;
 }
 function emotionChange(action,id,name,prompt){
  const list=getStore().config.emotions;
@@ -169,7 +215,7 @@ function refreshPrompt(){
     const ds=enabled?[...activeDirectives()]:[];
     setExtensionPrompt(MODULE_NAME+'_directive',ds.join('\n'),1,0);
     const emotions=enabled?getActiveEmotionPrompts():[];
-    setExtensionPrompt(MODULE_NAME+'_emotion',emotions.length?'[Emotion Layer]\nTreat these as subtle underlying emotions, not mandatory actions. Combine them naturally with existing character traits and circumstances. Show them indirectly through tone, attention, pauses, and small gestures; do not name them mechanically or force a scene change.\n'+emotions.join('\n'):'',1,0);
+    setExtensionPrompt(MODULE_NAME+'_emotion',emotions.length?'[Emotion Layer]\nThese selected emotions belong specifically to {{char}}, not {{user}}, the narrator, or the general atmosphere. {{char}} genuinely experiences them now. Make at least one clear, recognizable expression of the selected emotional state in this response through {{char}}’s thoughts, speech, reactions, expressions, choices or behavior. If several emotions are selected, integrate them coherently. Keep {{char}}’s established personality and the current scene; do not reduce the emotions to imperceptible hints or force unrelated actions.\n'+emotions.join('\n'):'',1,0);
     setExtensionPrompt(MODULE_NAME+'_psst',psstPromptFor(),1,0);
     syncToolbarFeedback();
     // Clear prompt keys retired from earlier releases.
@@ -275,14 +321,20 @@ function getVisibleTags(groupId) {
   return [...base, ...custom];
 }
 
-function getRecentCombos() { const s=getStore(); return isNsfw() ? (s.config.recentCombos||[]) : (s.config.sfwRecentCombos||[]); }
+function getRecentCharacterKey(){
+ const c=ctx(),char=c?.characters?.[c?.characterId];
+ const avatar=char?.avatar||char?.filename;
+ return avatar?'avatar:'+String(avatar):'character:'+getCharKey();
+}
+function getRecentCombos(key=getRecentCharacterKey(),mode=tbMode){
+ const s=getStore();const bucket=s.recentByCharacter[key] ||= {sfw:[],nsfw:[]};
+ return bucket[mode==='nsfw'?'nsfw':'sfw'] ||= [];
+}
 function getSavedCombos()  { const s=getStore(); return isNsfw() ? (s.config.savedCombos||[])  : (s.config.sfwSavedCombos||[]); }
 function getFavTags()      { const s=getStore(); return isNsfw() ? (s.config.favoriteTags||[])  : (s.config.sfwFavoriteTags||[]); }
 
-function pushRecentCombo(combo) {
-  const s = getStore();
-  if (isNsfw()) { s.config.recentCombos.unshift(combo); s.config.recentCombos = s.config.recentCombos.slice(0,3); }
-  else          { s.config.sfwRecentCombos.unshift(combo); s.config.sfwRecentCombos = s.config.sfwRecentCombos.slice(0,3); }
+function pushRecentCombo(combo,key=getRecentCharacterKey(),mode=tbMode) {
+ const list=getRecentCombos(key,mode);list.unshift(combo);list.splice(3);
 }
 function pushSavedCombo(combo) {
   const s = getStore();
@@ -357,7 +409,7 @@ function renderComboPane(type) {
     xBtn.onclick = (e) => {
       e.stopPropagation();
       const s = getStore();
-      if (type==='__recent__') { if(isNsfw()) s.config.recentCombos.splice(i,1); else s.config.sfwRecentCombos.splice(i,1); }
+      if (type==='__recent__') { list.splice(i,1); }
       else                     { if(isNsfw()) s.config.savedCombos.splice(i,1);  else s.config.sfwSavedCombos.splice(i,1); }
       saveStore(); renderComboPane(type);
     };
@@ -582,6 +634,7 @@ window.pcTbApply=async()=>{
  const text=document.getElementById('pc-tb-input')?.value.trim()||'',tags=tbSelected.map(x=>({...x}));
  const parts=tags.map(s=>buildRoleInstruction(s.tag,s.role));if(text)parts.push(text);
  const persistent=persistentReady();
+ const recentKey=getRecentCharacterKey(),recentMode=tbMode;
  if(!parts.length&&!persistent)return;
  applying=true;applyFeedback='';if(applyFeedbackTimer)clearTimeout(applyFeedbackTimer);syncToolbarFeedback();
  try{
@@ -590,7 +643,7 @@ window.pcTbApply=async()=>{
    refreshPrompt();
    setExtensionPrompt(MODULE_NAME+'_action',parts.length?'Apply the following instructions in your next response, staying in character:\n'+parts.join('\n'):'',1,0);
    await generate('normal',{});
-   if(parts.length){pushRecentCombo({tags,inputText:text});saveStore();}
+   if(parts.length){pushRecentCombo({tags,inputText:text},recentKey,recentMode);saveStore();}
    window.pcTbReset();markApplyResult('done');
  }
  catch(e){console.error('[PC] apply',e);markApplyResult('error');}
@@ -660,7 +713,7 @@ window.pcPsstIntercept=async function(chat,contextSize,abort,type){
    // Clone the entry, never mutate the actual stored message object.
    chat[i]={...m,mes:stripPsst(m.mes)};
  }
- try{ctx().setExtensionPrompt(MODULE_NAME+'_psst',psstPromptFor(type),1,0);}catch(e){console.warn('[PC] Psst injection',e);}
+ try{if(psstPromptFor(type))nextPsstAngle();ctx().setExtensionPrompt(MODULE_NAME+'_psst',psstPromptFor(type),1,0);}catch(e){console.warn('[PC] Psst injection',e);}
 };
 function decoratePsstMessage(root){
  const walker=document.createTreeWalker(root,4);
@@ -731,5 +784,5 @@ function registerQuickCommands(){
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  refreshPrompt();renderToolbar();saveStore();
  installPsstRendering();
- console.log('[PC] v4.0.6 loaded');
+ console.log('[PC] v4.0.7 loaded');
 })();
