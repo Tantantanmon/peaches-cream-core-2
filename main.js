@@ -1,4 +1,5 @@
 const p=window.parent;
+document.documentElement.setAttribute('data-pc-theme',p.__PC_GLOBAL_STORE__?.config?.theme||'porcelain');
 let store=p.__PC_STORE__||{}, saveStore=p.__PC_SAVE__, refreshPrompt=p.__PC_REFRESH_PROMPT__;
 const icon=(name,size=16)=>p.__PC_ICON__?.(name,size)||'';
 const uid=()=>p.__PC_UID__();

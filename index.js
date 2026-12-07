@@ -15,9 +15,9 @@ function getCharKey() {
   } catch(e) { return 'default'; }
 }
 
-const defaultCharData = {charBody:'', charErogenous:'', charPreferences:'', directives:[]};
+const defaultCharData = {charBody:'', charErogenous:'', charPreferences:'', directives:[], recentDirectives:[]};
 const defaultGlobalConfig = {
-  toolbarEnabled:false, customModes:[],
+  toolbarEnabled:false, theme:"porcelain", customModes:[],
   customTags:{}, deletedTags:{}, deletedGroups:[], customGroups:[],
   favoriteTags:[], tbGroupOrder:[], recentCombos:[], savedCombos:[],
   sfwCustomTags:{}, sfwDeletedTags:{}, sfwDeletedGroups:[], sfwCustomGroups:[],
@@ -31,6 +31,7 @@ function getStore() {
   const s=extensionSettings[MODULE_NAME] ||= {};
   s.config ||= {}; s.chars ||= {}; s.personas ||= {};
   for (const [k,v] of Object.entries(defaultGlobalConfig)) if(s.config[k]===undefined) s.config[k]=structuredClone(v);
+  if (!['porcelain','sage','mist','black'].includes(s.config.theme)) s.config.theme='porcelain';
   s.version=DATA_VERSION;
   for(const k of ['maxTokens','condomState','soundMode','sceneMode','favoriteTabEnabled','sfwFavoriteTabEnabled']) delete s.config[k];
   return s;
@@ -41,6 +42,7 @@ function getCharStore(){
   if(d.charMarks){d.charBody=[d.charBody,d.charMarks].filter(Boolean).join('\n'); delete d.charMarks;}
   if(d.directiveText){d.directives.push({id:uid(),text:d.directiveText,active:!!d.directiveEnabled});}
   delete d.directiveText; delete d.directiveEnabled;
+  for(const row of d.directives) delete row.active;
   return d;
 }
 function getPersonaKey(){
@@ -59,6 +61,41 @@ function getPersonaStore(){
 function uid(){return globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+Math.random().toString(36).slice(2);}
 function saveStore(){ctx().saveSettingsDebounced();}
 const activeModes=new Set();
+const activeByCharacter=new Map();
+function activeDirectives(){
+ const key=getCharKey();if(!activeByCharacter.has(key))activeByCharacter.set(key,new Set());
+ return activeByCharacter.get(key);
+}
+function directiveState(){
+ const d=getCharStore();return {active:[...activeDirectives()],recent:[...d.recentDirectives],saved:d.directives.map(x=>({...x}))};
+}
+function directiveChange(action,text,newText){
+ const d=getCharStore(), a=activeDirectives();text=String(text??'').trim();newText=String(newText??'').trim();if(!text)return;
+ const saved=()=>d.directives.find(x=>x.text===text);
+ if(action==='pin'){
+   a.add(text);
+   if(!saved())d.recentDirectives=[text,...d.recentDirectives.filter(x=>x!==text)].slice(0,3);
+ }else if(action==='unpin')a.delete(text);
+ else if(action==='save'){
+   if(!saved())d.directives.push({id:uid(),text});
+   d.recentDirectives=d.recentDirectives.filter(x=>x!==text);
+ }else if(action==='delete'){
+   d.directives=d.directives.filter(x=>x.text!==text);
+ }else if(action==='edit'&&newText&&saved()){
+   const old=saved();if(d.directives.some(x=>x!==old&&x.text===newText))return false;
+   old.text=newText;if(a.delete(text))a.add(newText);
+   d.recentDirectives=d.recentDirectives.filter(x=>x!==text&&x!==newText);
+ }
+ saveStore();refreshPrompt();renderDirectiveChips();return true;
+}
+function currentTheme(){return getStore().config.theme;}
+function setTheme(theme){
+ if(!['porcelain','sage','mist','black'].includes(theme))return false;
+ getStore().config.theme=theme;saveStore();
+ for(const id of [TOOLBAR_ID,'pc-tb-mini-popup',POPUP_ID])document.getElementById(id)?.setAttribute('data-pc-theme',theme);
+ return true;
+}
+
 // ═══════════════════════════════════════════
 // 프롬프트 빌더
 // ═══════════════════════════════════════════
@@ -71,7 +108,7 @@ function refreshPrompt(){
     setExtensionPrompt(MODULE_NAME+'_sex',privateFacts.length?'[Contextual private profile]\nReference these details only when relevant to the existing scene. Do not initiate or redirect the scene because of this profile.\n'+privateFacts.join('\n'):'',1,0);
     const modes=enabled?getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>m.prompt).filter(Boolean):[];
     setExtensionPrompt(MODULE_NAME+'_custom',modes.join('\n\n'),1,0);
-    const ds=enabled?ch.directives.filter(d=>d.active).map(d=>d.text):[];
+    const ds=enabled?[...activeDirectives()]:[];
     setExtensionPrompt(MODULE_NAME+'_directive',ds.join('\n'),1,0);
     // Clear prompt keys retired from earlier releases.
     for(const key of ['_sound','_scene']) setExtensionPrompt(MODULE_NAME+key,'',1,0);
@@ -116,7 +153,9 @@ let tbMode='sfw', tbCollapsed=false, tbActiveGroup='daily', tbSelected=[], apply
 const ICONS={
  peach:'<path d="M12 7C6 2 1.5 9 4 15.5C5.5 20 10 22 12 19.5C14 22 18.5 20 20 15.5C22.5 9 18 2 12 7ZM12 7C9 10 9 15 12 19.5M12 7C11 4 12 2 13 1.5M12 5C14 1 18 1 19 2C18 5 15 6 12 5Z"/>',
  cloud:'<path d="M5 18a4 4 0 1 1 .5-8 6 6 0 0 1 11-2 5 5 0 0 1 1.5 10Z"/>',
- heart:'<path d="M20.8 5.8c-2.3-2.3-6-1.8-8.8 1.4C9.2 4 5.5 3.5 3.2 5.8c-2.5 2.5-1.5 6.2 1 8.7L12 22l7.8-7.5c2.5-2.5 3.5-6.2 1-8.7Z"/>',
+ heart:'<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78L12 21.23l8.84-8.84a5.5 5.5 0 0 0 0-7.78Z"/>',
+ bookmark:'<path d="M6 3h12v18l-6-4-6 4Z"/>',
+ trash:'<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 10v7m4-7v7"/>',
  flame:'<path d="M12 3c2 5 7 7 7 13a7 7 0 0 1-14 0c0-4 2-7 4-9 0 4 2 5 3 6 2-4 1-7 0-10Z"/>',
  moon:'<path d="M21 13a9 9 0 1 1-10-10 7 7 0 0 0 10 10Z"/>',
  feather:'<path d="M3 21 17 7M7 17C2 7 13 1 21 3c2 8-4 19-14 14ZM10 14h7"/>',
@@ -138,7 +177,7 @@ const ICONS={
 };
 function icon(name,size=16,fill=false){if(name==='peach')return '<span class="pc-peach" aria-hidden="true">🍑</span>';if(name==='peach-outline')name='peach';return '<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="'+(fill?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'+(ICONS[name]||ICONS.star)+'</svg>';}
 function roleIcon(id){
- const f=()=>'<span class="pc-heart-icon pc-heart-solid" aria-hidden="true"></span>',h=()=>'<span class="pc-heart-icon pc-heart-outline" aria-hidden="true"></span>',a=()=>icon('arrow',10);
+ const f=()=>icon('heart',12,true),h=()=>icon('heart',12),a=()=>icon('arrow',10);
  return ({c2u:f()+a()+h(),u2c:h()+a()+f(),c:f(),u:h(),both:f()+h(),none:icon('minus',11)})[id]||icon('minus',11);
 }
 
@@ -197,7 +236,7 @@ function buildToolbarHTML(){
  const modes=st.config.customModes.filter(m=>m.scope==='both'||m.scope===tbMode).slice(0,4);
  const btn=(ic,fn,label,extra='')=>'<button type="button" class="pc-tb-icon-btn '+extra+'" title="'+html(label)+'" aria-label="'+html(label)+'" onclick="'+fn+'">'+icon(ic)+'</button>';
  const tabs=[{id:'__recent__',label:icon('history',13)},{id:'__fav__',label:icon('star',13)},...gs.map(g=>({id:g.id,label:html(g.label)}))].map(g=>'<button type="button" class="pc-tb-tab'+(g.id===tbActiveGroup?' active':'')+'" data-gid="'+html(g.id)+'">'+g.label+'</button>').join('');
- return '<div id="'+TOOLBAR_ID+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('edit','pcToggleEdit()','Edit tags',tbEditMode?'active':'')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" aria-label="Additional instruction" autocomplete="off">'+btn('pin','pcToggleDirective()','Directives',getCharStore().directives.some(d=>d.active)?'active':'')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
+ return '<div id="'+TOOLBAR_ID+'" data-pc-theme="'+currentTheme()+'"><div class="pc-tb-wrap"><div class="pc-tb-topbar">'+btn(isNsfw()?'peach':'cloud','pcToggleMode()','Switch mode')+'<span class="pc-tb-line"></span>'+modes.map(m=>'<button type="button" class="pc-tb-icon-btn pc-tb-mode '+(activeModes.has(m.id)?'active':'')+'" data-mid="'+html(m.id)+'" title="'+html(m.name)+'" aria-label="'+html(m.name)+'" aria-pressed="'+activeModes.has(m.id)+'">'+icon(m.icon)+'<i></i></button>').join('')+'<span class="pc-tb-spacer"></span>'+btn('edit','pcToggleEdit()','Edit tags',tbEditMode?'active':'')+btn(tbCollapsed?'up':'down','pcTbCollapse()','Collapse')+btn('x','pcTbClose()','Close')+'</div><div id="pc-tb-collapsible" class="pc-tb-collapsible'+(tbCollapsed?' hidden':'')+'"><div class="pc-tb-tabs" id="pc-tb-tabs">'+tabs+'</div><div class="pc-tb-tag-area" id="pc-tb-tag-area"></div><div class="pc-tb-selected-area" id="pc-tb-selected-area"><div class="pc-tb-selected-wrap" id="pc-tb-selected-wrap"></div></div></div><div id="pc-tb-directive-chips" class="pc-tb-directive-chips" hidden></div><div class="pc-tb-footer"><input id="pc-tb-input" class="pc-tb-input" aria-label="Additional instruction" autocomplete="off">'+btn('pin','pcToggleDirective()','Directives',activeDirectives().size?'active':'')+btn('reset','pcTbReset()','Reset')+btn('check','pcTbApply()','Apply','pc-tb-apply')+'</div></div></div>';
 }
 window.pcToggleMode=()=>{tbMode=isNsfw()?'sfw':'nsfw';tbSelected=[];tbEditMode=false;tbActiveGroup=getVisibleGroups()[0]?.id||'__recent__';refreshPrompt();renderToolbar();};
 window.pcOpenHub=()=>openMainHub();
@@ -350,7 +389,7 @@ function updateToolbarTag(group,oldTag,newTag){
  saveStore();return true;
 }
 function placeTagPopup(popup,el){
- document.body.append(popup);popup.style.position='fixed';bindToolbarGestures(popup);
+ popup.setAttribute('data-pc-theme',currentTheme());document.body.append(popup);popup.style.position='fixed';bindToolbarGestures(popup);
  const r=el.getBoundingClientRect(),vv=window.visualViewport,x0=vv?.offsetLeft||0,y0=vv?.offsetTop||0,w=vv?.width||window.innerWidth,h=vv?.height||window.innerHeight,m=8;
  const left=Math.max(x0+m,Math.min(r.left,x0+w-popup.offsetWidth-m));
  const top=Math.max(y0+m,Math.min(r.bottom+4+popup.offsetHeight>y0+h-m?r.top-popup.offsetHeight-4:r.bottom+4,y0+h-popup.offsetHeight-m));
@@ -413,13 +452,24 @@ function renderToolbar(){
  bindToolbarGestures(el);
  el.querySelectorAll('[data-gid]').forEach(b=>b.onclick=()=>pcSwitchTab(b.dataset.gid));
  el.querySelectorAll('[data-mid]').forEach(b=>b.onclick=()=>{const id=b.dataset.mid;activeModes.has(id)?activeModes.delete(id):activeModes.add(id);b.classList.toggle('active',activeModes.has(id));b.setAttribute('aria-pressed',String(activeModes.has(id)));refreshPrompt();});
- renderToolbarTags();renderToolbarSelected();document.addEventListener('click',pcDocClick);
+ renderToolbarTags();renderToolbarSelected();renderDirectiveChips();document.addEventListener('click',pcDocClick);
 }
 function pcDocClick(e){const p=document.getElementById('pc-tb-mini-popup');if(p&&!p.contains(e.target)&&!e.target.closest('.pc-tb-tag'))pcHideMiniPopup();}
 function removeToolbar(){pcHideMiniPopup();document.getElementById(TOOLBAR_ID)?.remove();document.removeEventListener('click',pcDocClick);}
 window.pcTbCollapse=()=>{tbCollapsed=!tbCollapsed;renderToolbar();};
 window.pcSwitchTab=(id)=>{tbActiveGroup=id;pcHideMiniPopup();document.querySelectorAll('.pc-tb-tab').forEach(t=>t.classList.toggle('active',t.dataset.gid===id));renderToolbarTags();};
-window.pcToggleDirective=()=>{const inp=document.getElementById('pc-tb-input'),d=getCharStore();const t=inp?.value.trim();if(t){const old=d.directives.find(x=>x.text===t);if(old)old.active=true;else d.directives.push({id:uid(),text:t,active:true});inp.value='';saveStore();refreshPrompt();renderToolbar();}else openMainHub('directives');};
+function renderDirectiveChips(){
+ const area=document.getElementById('pc-tb-directive-chips');if(!area)return;
+ const list=[...activeDirectives()];area.hidden=!list.length;area.replaceChildren();
+ for(const text of list){
+   const chip=document.createElement('button');chip.type='button';chip.className='pc-tb-directive-chip';
+   chip.innerHTML=icon('pin',11)+'<span>'+html(text)+'</span>'+icon('x',11);
+   chip.title='Unpin: '+text;chip.setAttribute('aria-label','Unpin '+text);
+   chip.onclick=()=>directiveChange('unpin',text);area.append(chip);
+ }
+ const pin=document.querySelector('#pc-nsfw-toolbar [title="Directives"]');pin?.classList.toggle('active',!!list.length);
+}
+window.pcToggleDirective=()=>{const inp=document.getElementById('pc-tb-input'),t=inp?.value.trim();if(t){inp.value='';directiveChange('pin',t);}else openMainHub('directives');};
 window.pcTbReset=()=>{tbSelected=[];pcHideMiniPopup();const i=document.getElementById('pc-tb-input');if(i)i.value='';renderToolbarTags();renderToolbarSelected();};
 function buildRoleInstruction(tag, role) {
   const cname=getCurrentCharName(), uname=getCurrentUserName();
@@ -438,7 +488,7 @@ window.pcTbApply=async()=>{
  const text=document.getElementById('pc-tb-input')?.value.trim()||'',tags=tbSelected.map(x=>({...x}));
  const parts=tags.map(s=>buildRoleInstruction(s.tag,s.role));if(text)parts.push(text);if(!parts.length)return;
  applying=true;const btn=document.querySelector('.pc-tb-apply');if(btn)btn.disabled=true;
- try{const {setExtensionPrompt,generate}=ctx();setExtensionPrompt(MODULE_NAME+'_action',parts.join('\n'),1,0);await generate('normal',{});pushRecentCombo({tags,inputText:text});saveStore();pcTbReset();}
+ try{const {setExtensionPrompt,generate}=ctx();setExtensionPrompt(MODULE_NAME+'_action','Apply the following instructions in your next response, staying in character:\n'+parts.join('\n'),1,0);await generate('normal',{});pushRecentCombo({tags,inputText:text});saveStore();window.pcTbReset();}
  catch(e){console.error('[PC] apply',e);}
  finally{applying=false;try{ctx().setExtensionPrompt(MODULE_NAME+'_action','',1,0);}catch{}if(btn)btn.disabled=false;}
 };
@@ -470,11 +520,12 @@ function openMainHub(screen='home'){
   __PC_CLOSE__:closeMainHub,__PC_CHAR__:getCurrentCharName(),__PC_USER__:getCurrentUserName(),
   __PC_SAVE__:saveStore,__PC_REFRESH_PROMPT__:refreshPrompt,
   __PC_TOOLBAR_TOGGLE__:window.__PC_TOOLBAR_TOGGLE__,__PC_ICON__:icon,__PC_UID__:uid,
+  __PC_DIRECTIVE_STATE__:directiveState,__PC_DIRECTIVE_CHANGE__:directiveChange,__PC_THEME__:setTheme,
   __PC_SCREEN__:screen,__PC_RESIZE__:(height)=>{if(Number.isFinite(height)&&height>0){wantedHeight=height;resize();}},
  };
  const supportsDialog=typeof HTMLDialogElement!=='undefined'&&typeof HTMLDialogElement.prototype.showModal==='function';
  const overlay=document.createElement(supportsDialog?'dialog':'div');overlay.id=POPUP_ID;
- overlay.setAttribute('aria-label','Peaches & Cream');
+ overlay.setAttribute('aria-label','Peaches & Cream');overlay.setAttribute('data-pc-theme',currentTheme());
  const wrap=document.createElement('div');wrap.id='pc-popup-wrap';
  const iframe=document.createElement('iframe');iframe.id='pc-iframe';iframe.title='Peaches & Cream';
  const resize=()=>{const vv=window.visualViewport,vh=vv?.height||window.innerHeight;wrap.style.height=Math.max(72,Math.min(Math.ceil(wantedHeight),Math.max(72,vh-24)))+'px';
@@ -496,8 +547,23 @@ function closeMainHub(){
 // ═══════════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════════
+function registerQuickCommands(){
+ const {SlashCommandParser,SlashCommand,SlashCommandArgument,ARGUMENT_TYPE}=ctx();
+ if(!SlashCommandParser?.addCommandObject||!SlashCommand?.fromProps)return;
+ const add=(name,help,callback,argument=false)=>{
+   const props={name,helpString:help,callback};
+   if(argument&&SlashCommandArgument?.fromProps&&ARGUMENT_TYPE)props.unnamedArgumentList=[SlashCommandArgument.fromProps({description:'on, off or toggle',typeList:[ARGUMENT_TYPE.STRING],isRequired:false,defaultValue:'toggle'})];
+   SlashCommandParser.addCommandObject(SlashCommand.fromProps(props));
+ };
+ try{
+   add('pc-home','Open Peaches & Cream.',()=>{openMainHub('home');return '';});
+   add('pc-toolbar','Show, hide or toggle the toolbar.',(_args,value)=>{const v=String(value||'toggle').trim().toLowerCase();if(!['on','off','toggle'].includes(v))return '';window.__PC_TOOLBAR_TOGGLE__(v==='toggle'?!getStore().config.toolbarEnabled:v==='on');return '';},true);
+   add('pc-directives','Open directive manager.',()=>{openMainHub('directives');return '';});
+   add('pc-reset','Reset toolbar input and selected tags.',()=>{window.pcTbReset();return '';});
+ }catch(e){console.warn('[PC] slash registration',e);}
+}
 (function init(){
- const store=getStore();addWandMenuItem();installSendGestureGuard();
+ const store=getStore();store.config.toolbarEnabled=false;addWandMenuItem();installSendGestureGuard();registerQuickCommands();
  const {eventSource,event_types}=ctx();
  for(const event of ['APP_READY','APP_INITIALIZED'])if(event_types[event])eventSource.on(event_types[event],addWandMenuItem);
  const ensureWand=e=>{if(e.target.closest?.('#extensionsMenuButton,#extensionsMenu,#extensions_menu_button')){addWandMenuItem();setTimeout(addWandMenuItem,100);}};
@@ -506,5 +572,5 @@ function closeMainHub(){
  eventSource.on(event_types.CHAT_CHANGED,()=>{tbSelected=[];tbEditMode=false;tbMode='sfw';activeModes.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.3 loaded');
+ console.log('[PC] v4.0.4 loaded');
 })();

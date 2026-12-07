@@ -406,7 +406,7 @@ function renderSidebar() {
   // + Group
   const addDiv = document.createElement('div');
   addDiv.className = 'tbs-sb-add';
-  addDiv.textContent = '+ Group';
+  addDiv.innerHTML = icon('plus',15);addDiv.title='New category';addDiv.setAttribute('aria-label','New category');addDiv.setAttribute('role','button');addDiv.tabIndex=0;addDiv.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();addDiv.click();}};
   addDiv.onclick = () => {
     const name = prompt('그룹 이름:');
     if (!name || !name.trim()) return;
