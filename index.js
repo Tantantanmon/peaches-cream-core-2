@@ -328,7 +328,7 @@ function buildToolbarHTML(){
 }
 window.pcToggleMode=()=>{tbMode=isNsfw()?'sfw':'nsfw';tbSelected=[];expandedTag=null;tbEditMode=false;tbActiveGroup=getVisibleGroups()[0]?.id||'__recent__';refreshPrompt();renderToolbar();};
 window.pcOpenHub=()=>openMainHub();
-window.pcToggleEdit=()=>{expandedTag=null;tbEditMode=!tbEditMode;tbCollapsed=false;renderToolbar();};
+window.pcToggleEdit=()=>{tbEditMode=!tbEditMode;tbCollapsed=false;renderToolbar();};
 // ── 최근/즐겨찾기 패널 ──
 function renderComboPane(type) {
   const area = document.getElementById('pc-tb-tag-area');
@@ -452,6 +452,8 @@ function renderToolbarTags() {
    const label=document.createElement('span');label.textContent=displayTag(tbSelected.find(x=>x.tag===tag&&x.group===group)||{tag});el.append(label);
    const variations=getVariants(group,tag);if(variations.length&&!tbEditMode){const arrow=document.createElement('span');arrow.innerHTML=icon(expandedTag?.tag===tag&&expandedTag.group===group?'up':'down',10);el.append(arrow);}
    if(tbEditMode){
+     const expand=document.createElement('button');expand.type='button';expand.className='pc-tb-edit-action';expand.innerHTML=icon(expandedTag?.tag===tag&&expandedTag.group===group?'up':'down',12);expand.title='Edit variations';expand.setAttribute('aria-label','Edit variations '+tag);expand.onclick=e=>{e.stopPropagation();pcHideMiniPopup();expandedTag=expandedTag?.tag===tag&&expandedTag.group===group?null:{tag,group};renderToolbarTags();};el.append(expand);
+     label.onclick=e=>expand.click();
      for(const [name,fn,title] of [['edit',()=>pcShowTagEdit(el,group,tag),'Edit tag'],['x',()=>pcShowTagEdit(el,group,tag,true),'Delete tag']]){
        const b=document.createElement('button');b.type='button';b.className='pc-tb-edit-action';b.innerHTML=icon(name,12);b.title=title;b.setAttribute('aria-label',title+' '+tag);b.onclick=e=>{e.stopPropagation();fn();};el.append(b);
      }
@@ -464,16 +466,54 @@ function renderToolbarTags() {
  renderVariantRow();
 }
 function renderVariantRow(){
- if(!expandedTag||(expandedTag.group!==tbActiveGroup&&tbActiveGroup!=='__fav__')||tbEditMode)return;
+ if(!expandedTag||(expandedTag.group!==tbActiveGroup&&tbActiveGroup!=='__fav__'))return;
  const {tag,group}=expandedTag, variants=getVariants(group,tag);
- if(!variants.length)return;
+ if(!getVisibleTags(group).includes(tag)||(!variants.length&&!tbEditMode))return;
  const row=document.createElement('div');row.id='pc-tb-variants';row.className='pc-tb-variants';
- for(const v of [null,...variants]){
+ if(tbEditMode){
+  for(const v of variants){
+   const chip=document.createElement('div');chip.className='pc-tb-tag editing';const label=document.createElement('span');label.textContent=v.name;chip.append(label);
+   for(const [ic,remove,title] of [['edit',false,'Edit variation'],['x',true,'Delete variation']]){
+    const b=document.createElement('button');b.type='button';b.className='pc-tb-edit-action';b.innerHTML=icon(ic,12);b.title=title;b.setAttribute('aria-label',title+' '+v.name);b.onclick=e=>{e.stopPropagation();pcShowVariantEdit(b,group,tag,v,remove);};chip.append(b);
+   }row.append(chip);
+  }
+  const add=document.createElement('button');add.type='button';add.className='pc-tb-tag pc-tb-add-tag';add.innerHTML=icon('plus',12);add.title='Add variation';add.setAttribute('aria-label','Add variation '+tag);add.onclick=e=>{e.stopPropagation();pcShowVariantEdit(add,group,tag);};row.append(add);
+ }else{
+  for(const v of [null,...variants]){
    const b=document.createElement('button');b.type='button';b.className='pc-tb-tag';b.textContent=v?.name||'기본';
    b.classList.toggle('active',tbSelected.some(t=>t.tag===tag&&t.group===group&&(t.variantId||null)===(v?.id||null)));
    b.onclick=e=>{e.stopPropagation();pcShowMiniPopup(b,tag,group,v);};row.append(b);
+  }
  }
  document.getElementById('pc-tb-tag-area')?.after(row);
+}
+function updateToolbarVariant(group,tag,id,name,prompt,remove=false){
+ if(!getVisibleTags(group).includes(tag))return false;
+ const map=getStore().config.tagVariants[tbMode],key=variantKey(group,tag),rows=getVariants(group,tag),old=rows.find(v=>v.id===id);
+ if(id&&!old)return false;
+ name=String(name??'').trim();prompt=String(prompt??'').trim();
+ if(!remove&&(!name||name.length>40||!prompt||rows.some(v=>v.id!==id&&v.name===name)))return false;
+ if(remove&&!old)return false;
+ const next=remove?rows.filter(v=>v.id!==id):old?rows.map(v=>v.id===id?{...v,name,prompt}:v):[...rows,{id:uid(),name,prompt}];
+ if(next.length)map[key]=next;else delete map[key];
+ if(old)tbSelected=tbSelected.flatMap(t=>t.group===group&&t.tag===tag&&t.variantId===id?(remove?[]:[{...t,variantName:name,variantPrompt:prompt}]):[t]);
+ saveStore();return true;
+}
+function pcShowVariantEdit(anchor,group,tag,variant=null,remove=false){
+ pcHideMiniPopup();
+ const popup=document.createElement('div');popup.id='pc-tb-mini-popup';popup.className='pc-tb-mini-popup pc-tag-editor pc-variant-popup';
+ let input,detail;
+ if(remove){const msg=document.createElement('span');msg.textContent='삭제: '+variant.name;popup.append(msg);}
+ else{
+  input=document.createElement('input');input.type='text';input.maxLength=40;input.placeholder='하위 태그 이름';input.value=variant?.name||'';input.setAttribute('aria-label','Variation name');
+  detail=document.createElement('textarea');detail.rows=2;detail.placeholder='개별 프롬프트';detail.value=variant?.prompt||'';detail.setAttribute('aria-label','Variation prompt');popup.append(input,detail);
+ }
+ const actions=document.createElement('div');actions.className='pc-variant-popup-actions';
+ const save=document.createElement('button');save.type='button';save.className='pc-tb-mini-role';save.innerHTML=icon('check');save.title=remove?'Delete':'Save';save.setAttribute('aria-label',save.title);
+ const cancel=document.createElement('button');cancel.type='button';cancel.className='pc-tb-mini-role';cancel.innerHTML=icon('x');cancel.title='Cancel';cancel.setAttribute('aria-label','Cancel');
+ const done=()=>{if(updateToolbarVariant(group,tag,variant?.id,input?.value,detail?.value,remove)){pcHideMiniPopup();renderToolbarTags();renderToolbarSelected();}else if(input){input.setCustomValidity('이름과 프롬프트를 입력하고 이름 중복을 확인하세요.');input.reportValidity();}};
+ save.onclick=e=>{e.stopPropagation();done();};cancel.onclick=e=>{e.stopPropagation();pcHideMiniPopup();};if(input){input.oninput=detail.oninput=()=>input.setCustomValidity('');input.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();done();}};}
+ actions.append(save,cancel);popup.append(actions);placeTagPopup(popup,anchor);if(input)input.focus();
 }
 function updateToolbarTag(group,oldTag,newTag){
  const c=getStore().config, ns=isNsfw(), custom=ns?c.customTags:c.sfwCustomTags, deleted=ns?c.deletedTags:c.sfwDeletedTags, groups=ns?c.customGroups:c.sfwCustomGroups;
@@ -489,6 +529,7 @@ function updateToolbarTag(group,oldTag,newTag){
  }
  if(newTag!==null){custom[group]??=[];const oldIndex=oldCustom.indexOf(oldTag);if(oldIndex>=0)custom[group].splice(oldIndex,0,newTag);else custom[group].push(newTag);}
  if(oldTag!==null){
+   if(expandedTag?.group===group&&expandedTag.tag===oldTag)expandedTag=newTag?{group,tag:newTag}:null;
    const map=c.tagVariants[tbMode],key=variantKey(group,oldTag);if(map[key]){if(newTag!==null)map[variantKey(group,newTag)]=map[key];delete map[key];}
    const stillExists=getVisibleGroups().some(g=>getVisibleTags(g.id).includes(oldTag));
    if(!stillExists){const k=ns?'favoriteTags':'sfwFavoriteTags';c[k]=[...new Set(c[k].flatMap(t=>t===oldTag?(newTag?[newTag]:[]):[t]))];}
@@ -730,5 +771,5 @@ function registerQuickCommands(){
  eventSource.on(event_types.CHAT_CHANGED,()=>{nativeBusy=false;if(pendingGeneration)finishAction(false);tbSelected=[];expandedTag=null;tbEditMode=false;tbMode='sfw';activeModes.clear();activeStyles.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  clearAction();refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.8 loaded');
+ console.log('[PC] v4.0.9 loaded');
 })();

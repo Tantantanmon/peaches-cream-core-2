@@ -87,13 +87,89 @@ function variantSettingsButton(mode,group,tag,refresh){
  const b=document.createElement('button');b.type='button';b.className='pc-variant-settings';const count=p.__PC_GLOBAL_STORE__.config.tagVariants[mode]?.[JSON.stringify([group,tag])]?.length||0;b.innerHTML=icon('down',11)+(count?'<small>'+count+'</small>':'');b.title='Edit variations';b.setAttribute('aria-label',tag+' variations');b.onclick=e=>{e.stopPropagation();variantEditor(mode,group,tag,refresh);};return b;
 }
 
-function mergeImportedVariants(target,incoming){
- if(!incoming||typeof incoming!=='object'||Array.isArray(incoming))return;
- for(const [key,rows] of Object.entries(incoming)){
-  let pair;try{pair=JSON.parse(key);}catch{continue;}
-  if(!Array.isArray(pair)||pair.length!==2||pair.some(v=>typeof v!=='string')||!Array.isArray(rows))continue;
-  const current=target[JSON.stringify(pair)]||[];
-  for(const v of rows){if(!v||typeof v.name!=='string'||typeof v.prompt!=='string'||!v.name.trim()||!v.prompt.trim()||current.some(x=>x.name===v.name.trim()))continue;current.push({id:uid(),name:v.name.trim().slice(0,40),prompt:v.prompt.trim()});}
-  if(current.length)target[JSON.stringify(pair)]=current;
+// Import into a draft first. Only the explicitly imported groups may be replaced.
+function parseTagImport(raw){
+ const input=String(raw??'').trim();if(!input)throw new Error('가져올 내용이 없어요');
+ let data;
+ if(input.startsWith('{')){try{data=JSON.parse(input);}catch{throw new Error('JSON 형식이 올바르지 않아요');}}
+ else{
+  const groups=[];let group;
+  for(const line of input.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
+   const m=line.match(/^\[(.+)\]$/);
+   if(m){const label=m[1].trim();if(!label)throw new Error('그룹 이름을 확인하세요');group=groups.find(g=>g.label===label);if(!group){group={id:uid(),label,tags:[]};groups.push(group);}}
+   else{if(!group)throw new Error('먼저 [그룹명]을 입력하세요');group.tags.push(line);}
+  }
+  data={groups};
  }
+ if(!Array.isArray(data?.groups)||!data.groups.length)throw new Error('가져올 그룹이 없어요');
+ const ids=new Set();
+ for(const g of data.groups){
+  if(!g||typeof g.id!=='string'||!g.id.trim()||(Object.prototype.hasOwnProperty.call(Object.prototype,g.id)||['prototype','__fav__','__recent__'].includes(g.id))||ids.has(g.id)||typeof g.label!=='string'||!g.label.trim()||!Array.isArray(g.tags)||g.tags.some(t=>typeof t!=='string'||!t.trim()))throw new Error('그룹 ID, 이름 또는 태그 형식을 확인하세요');
+  ids.add(g.id);
+ }
+ if(data.tagVariants!==undefined&&(!data.tagVariants||typeof data.tagVariants!=='object'||Array.isArray(data.tagVariants)))throw new Error('하위 태그 형식을 확인하세요');
+ for(const [key,rows] of Object.entries(data.tagVariants||{})){
+  let pair;try{pair=JSON.parse(key);}catch{throw new Error('하위 태그 키 형식을 확인하세요');}
+  if(!Array.isArray(pair)||pair.length!==2||pair.some(x=>typeof x!=='string')||!Array.isArray(rows)||rows.some(v=>!v||typeof v.name!=='string'||!v.name.trim()||typeof v.prompt!=='string'||!v.prompt.trim()))throw new Error('하위 태그 이름과 프롬프트를 확인하세요');
+ }
+ return data;
+}
+function buildTagImport(config,mode,data,replace,defaults,fixed){
+ const sfw=mode==='sfw',keys=sfw?{custom:'sfwCustomTags',deleted:'sfwDeletedTags',hidden:'sfwDeletedGroups',groups:'sfwCustomGroups',order:'sfwGroupOrder',fav:'sfwFavoriteTags'}:{custom:'customTags',deleted:'deletedTags',hidden:'deletedGroups',groups:'customGroups',order:'tbGroupOrder',fav:'favoriteTags'};
+ const draft={};for(const k of Object.values(keys))draft[k]=structuredClone(config[k]??([keys.custom,keys.deleted].includes(k)?{}:[]));
+ const variations=structuredClone(config.tagVariants?.[mode]||{});
+ const unique=arr=>[...new Set(arr)];const custom=draft[keys.custom],deleted=draft[keys.deleted],groups=draft[keys.groups],hidden=draft[keys.hidden];
+ const idMap=new Map(),incoming=new Map();
+ const visible=id=>{const cg=groups.find(g=>g.id===id);return unique([...(defaults.some(g=>g.id===id)?(fixed[id]||[]).filter(t=>!(deleted[id]||[]).includes(t)):(cg?.tags||[])),...(custom[id]||[])]);};
+ for(const g of data.groups){
+  const label=g.label.trim(),all=[...defaults,...groups];
+  const match=all.find(x=>x.id===g.id)||all.find(x=>x.label.trim().toLowerCase()===label.toLowerCase());
+  const id=match?.id||g.id;
+  if(!match)groups.push({id,label,tags:[]});
+  idMap.set(g.id,id);
+  const entry=incoming.get(id)||{tags:[],sourceIds:[]};entry.tags=unique([...entry.tags,...g.tags.map(t=>t.trim())]);entry.sourceIds.push(g.id);incoming.set(id,entry);
+ }
+ for(const [id,{tags}] of incoming){
+  const isDefault=defaults.some(g=>g.id===id),baseFixed=isDefault?(fixed[id]||[]):[],cg=groups.find(g=>g.id===id);
+  draft[keys.hidden]=draft[keys.hidden].filter(x=>x!==id);
+  if(replace){
+   if(cg)cg.tags=[];
+   deleted[id]=baseFixed.filter(t=>!tags.includes(t));
+   custom[id]=tags.filter(t=>!baseFixed.includes(t));
+   for(const k of Object.keys(variations)){try{if(JSON.parse(k)[0]===id)delete variations[k];}catch{}}
+  }else{
+   const old=visible(id);
+   if(cg)cg.tags=unique(cg.tags||[]);
+   deleted[id]=(deleted[id]||[]).filter(t=>!tags.includes(t));
+   const merged=unique([...old,...tags]);
+   custom[id]=merged.filter(t=>!baseFixed.includes(t)&&!(cg?.tags||[]).includes(t));
+  }
+ }
+ for(const [k,rows] of Object.entries(data.tagVariants||{})){
+  const [source,tag]=JSON.parse(k),id=idMap.get(source);
+  if(!id||!visible(id).includes(tag))continue;
+  const target=JSON.stringify([id,tag]),list=variations[target]||[],used=new Set(list.map(v=>v.name));
+  for(const v of rows){
+   const name=v.name.trim().slice(0,40);if(used.has(name))continue;used.add(name);
+   list.push({id:uid(),name,prompt:v.prompt.trim()});
+  }
+  if(list.length)variations[target]=list;
+ }
+ // Favorites are independent of importing individual groups. Merge only explicit entries.
+ if(Array.isArray(data.favoriteTags))draft[keys.fav]=unique([...draft[keys.fav],...data.favoriteTags.filter(t=>typeof t==='string'&&t.trim()).map(t=>t.trim())]);
+ return {draft,variations,count:incoming.size};
+}
+function openTagImport(mode,replace,defaults,fixed,refresh){
+ const val=prompt((replace?'덮어쓰기':'추가')+' 가져오기\n태그 JSON 또는 [그룹명] 형식의 텍스트를 붙여넣으세요.');
+ if(!val?.trim())return;
+ let data;try{data=parseTagImport(val);}catch(e){showToast(e.message);return;}
+ const commit=()=>{
+  try{
+   const cfg=p.__PC_GLOBAL_STORE__.config,result=buildTagImport(cfg,mode,data,replace,defaults,fixed);
+   Object.assign(cfg,result.draft);cfg.tagVariants??={};cfg.tagVariants[mode]=result.variations;
+   saveStore?.();refresh();showToast(result.count+'개 그룹 '+(replace?'덮어쓰기':'추가')+' 완료');
+  }catch(e){console.error('[PC] import',e);showToast('가져오기에 실패했어요');}
+ };
+ if(replace)showModal({title:'그룹 덮어쓰기',desc:'가져오는 그룹의 기존 태그와 하위 태그만 교체합니다. 다른 그룹과 기록은 유지됩니다.',confirmText:'덮어쓰기',danger:true,onConfirm:commit});
+ else commit();
 }
