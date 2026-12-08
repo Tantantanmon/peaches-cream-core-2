@@ -59,7 +59,7 @@ export function render() {
       </div>
       <div class="tbs-main">
         <div class="tbs-header">
-          <span class="tbs-header-label" id="tbs-header-label"></span>
+          <span class="tbs-header-label" id="tbs-header-label"></span><button type="button" class="pc-mini" id="tbs-parent-sort" title="상위 태그 정리" aria-label="상위 태그 정리">${icon('grip',14)}</button>
           <button class="pc-mini" id="tbs-left" title="Move left" aria-label="Move group left">←</button><button class="pc-mini" id="tbs-right" title="Move right" aria-label="Move group right">→</button><button class="tbs-del-group" id="tbs-del-group">그룹 삭제</button>
         </div>
         <div class="tbs-tag-area" id="tbs-tag-area"></div>
@@ -101,6 +101,7 @@ export function render() {
 
   renderSidebar();
   renderTags();
+  document.getElementById('tbs-parent-sort').onclick=()=>parentManager('nsfw',TB_DEFAULT_GROUPS,TB_FIXED,tbsActiveGroup,renderTags);
   for(const [id,step] of [["tbs-left",-1],["tbs-right",1]]) document.getElementById(id).onclick=()=>{const groups=getOrderedGroups(globalStore),i=groups.findIndex(g=>g.id===tbsActiveGroup);if(i>=0&&i+step>=0&&i+step<groups.length)tbsReorder(i,i+step);};
 
   // hamburger
@@ -141,7 +142,7 @@ export function render() {
         const customGroup = gs.config.customGroups?.find(cg => cg.id === g.id);
         const base = isDefault ? fixed.filter(t => !deleted.includes(t)) : (customGroup?.tags || []);
         const customFiltered = custom.filter(t => !base.includes(t));
-        return { id: g.id, label: g.label, tags: [...base, ...customFiltered] };
+        return { id: g.id, label: g.label, tags: orderedParentTags(gs.config,'nsfw',g.id,[...base,...customFiltered]) };
       }),
       favoriteTags: gs.config.favoriteTags || [], tagVariants: gs.config.tagVariants.nsfw
     };
@@ -390,7 +391,7 @@ function renderTags() {
   const custom     = gs.config.customTags?.[tbsActiveGroup]  || [];
   const customGroup= gs.config.customGroups?.find(g => g.id === tbsActiveGroup);
   const baseTags   = isDefault ? fixed.filter(t => !deleted.includes(t)) : (customGroup?.tags || []);
-  const allTags    = [...baseTags, ...custom];
+  const allTags=orderedParentTags(gs.config,'nsfw',tbsActiveGroup,[...baseTags,...custom]);
 
   // 즐겨찾기 탭이면 favoriteTags 목록 보여줌
   const isFavTab   = tbsActiveGroup === '__fav__';

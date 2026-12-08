@@ -40,7 +40,7 @@ export function render() {
       </div>
       <div class="tbs-main">
         <div class="tbs-header">
-          <span class="tbs-header-label" id="sfw-header-label"></span>
+          <span class="tbs-header-label" id="sfw-header-label"></span><button type="button" class="pc-mini" id="sfw-parent-sort" title="상위 태그 정리" aria-label="상위 태그 정리">${icon('grip',14)}</button>
           <button class="pc-mini" id="sfw-left" title="Move left" aria-label="Move group left">←</button><button class="pc-mini" id="sfw-right" title="Move right" aria-label="Move group right">→</button><button class="tbs-del-group" id="sfw-del-group">그룹 삭제</button>
         </div>
         <div class="tbs-tag-area" id="sfw-tag-area"></div>
@@ -63,6 +63,7 @@ export function render() {
 
   sfwRenderSidebar();
   sfwRenderTags();
+  document.getElementById('sfw-parent-sort').onclick=()=>parentManager('sfw',SFW_DEFAULT_GROUPS,{},sfwActiveGroup,sfwRenderTags);
   for(const [id,step] of [["sfw-left",-1],["sfw-right",1]])document.getElementById(id).onclick=()=>{const groups=sfwGetOrderedGroups(gs),i=groups.findIndex(g=>g.id===sfwActiveGroup);sfwReorder(i,i+step);};
 
   document.getElementById('sfw-hamburger').onclick = (e) => { e.stopPropagation(); sfwToggleMenu(); };
@@ -79,7 +80,7 @@ export function render() {
       const custom    = gs2.config.sfwCustomTags?.[g.id]||[];
       const cg        = gs2.config.sfwCustomGroups?.find(cg => cg.id===g.id);
       const base      = isDefault ? [] : (cg?.tags||[]);
-      return { id:g.id, label:g.label, tags:[...base.filter(t=>!deleted.includes(t)), ...custom] };
+      return { id:g.id, label:g.label, tags:orderedParentTags(gs2.config,'sfw',g.id,[...base.filter(t=>!deleted.includes(t)),...custom]) };
     }),tagVariants:gs2.config.tagVariants.sfw};
     const json=JSON.stringify(data,null,2); if(navigator.clipboard?.writeText) navigator.clipboard.writeText(json).then(()=>showToast('클립보드에 복사됨 ✓')).catch(()=>prompt('JSON 복사',json)); else prompt('JSON 복사',json);
   };
@@ -232,7 +233,7 @@ function sfwRenderTags() {
   const custom    = gs.config.sfwCustomTags?.[sfwActiveGroup]||[];
   const cg        = gs.config.sfwCustomGroups?.find(g=>g.id===sfwActiveGroup);
   const base      = isDefault ? [] : (cg?.tags||[]);
-  const allTags   = [...base.filter(t=>!deleted.includes(t)), ...custom];
+  const allTags=orderedParentTags(gs.config,'sfw',sfwActiveGroup,[...base.filter(t=>!deleted.includes(t)),...custom]);
 
   tagArea.innerHTML='';
   const wrap = document.createElement('div');

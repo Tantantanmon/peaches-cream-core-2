@@ -60,21 +60,92 @@ function syncCategoryArrows(prefix,groups,active){
  if(l)l.disabled=i<=0;if(r)r.disabled=i<0||i>=groups.length-1;
 }
 
+function orderedParentTags(cfg,mode,group,tags){
+ const all=[...new Set(tags)],order=cfg.parentTagOrder?.[mode]?.[group]||[];
+ return [...new Set([...order.filter(t=>all.includes(t)),...all.filter(t=>!order.includes(t))])];
+}
+function setParentOrder(cfg,mode,group,tags){
+ cfg.parentTagOrder??={};cfg.parentTagOrder[mode]??={};cfg.parentTagOrder[mode][group]=[...new Set(tags)];
+}
+function addVerticalGrip(row,list,move){
+ const grip=document.createElement('button');grip.type='button';grip.className='pc-mini pc-sort-grip';grip.title='드래그하여 순서 변경';grip.setAttribute('aria-label',grip.title);grip.innerHTML=icon('grip',14);
+ let pointer=null,target=-1,from=-1;
+ const clear=()=>{row.classList.remove('pc-sort-dragging');list.querySelectorAll('.pc-sort-over').forEach(el=>el.classList.remove('pc-sort-over'));};
+ grip.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;e.preventDefault();e.stopPropagation();
+  pointer=e.pointerId;from=Number(row.dataset.sortIndex);target=from;grip.setPointerCapture?.(pointer);row.classList.add('pc-sort-dragging');
+ });
+ grip.addEventListener('pointermove',e=>{
+  if(pointer!==e.pointerId)return;e.preventDefault();e.stopPropagation();
+  const scroll=document.getElementById('scroll-area'),rect=scroll?.getBoundingClientRect();
+  if(rect){if(e.clientY<rect.top+24)scroll.scrollTop-=14;else if(e.clientY>rect.bottom-24)scroll.scrollTop+=14;}
+  const hit=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-sort-index]');
+  list.querySelectorAll('.pc-sort-over').forEach(el=>el.classList.remove('pc-sort-over'));
+  if(hit&&hit.parentElement===list){target=Number(hit.dataset.sortIndex);if(target!==from)hit.classList.add('pc-sort-over');}
+ });
+ const end=e=>{if(pointer!==e.pointerId)return;e.preventDefault();e.stopPropagation();const a=from,b=target;pointer=null;clear();if(e.type==='pointerup'&&a!==b)move(a,b);};
+ grip.addEventListener('pointerup',end);grip.addEventListener('pointercancel',end);
+ grip.addEventListener('lostpointercapture',()=>{pointer=null;clear();});
+ grip.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();});
+ return grip;
+}
+function commitParentDraft(mode,defaults,fixed,group,order,selected=[],toGroup=null){
+ const st=tagState(mode,defaults,fixed),current=st.visibleTags(group),chosen=new Set(selected);
+ if(!st.visibleGroups().some(g=>g.id===group)||order.length!==current.length||new Set(order).size!==current.length||order.some(t=>!current.includes(t))||[...chosen].some(t=>!current.includes(t)))return false;
+ if(chosen.size){
+  if(!toGroup||toGroup===group||!st.visibleGroups().some(g=>g.id===toGroup))return false;
+  if([...chosen].some(t=>st.visibleTags(toGroup).includes(t)||st.map[JSON.stringify([toGroup,t])]?.length))return false;
+ }
+ setParentOrder(st.cfg,mode,group,order);
+ for(const t of order.filter(t=>chosen.has(t)))if(!changeParentTag(mode,defaults,fixed,group,t,toGroup,t))return false;
+ return true;
+}
+function parentManager(mode,defaults,fixed,group,refresh){
+ const st=tagState(mode,defaults,fixed),area=document.getElementById('scroll-area');
+ document.getElementById('pc-variant-editor')?.remove();
+ const editor=document.createElement('div');editor.id='pc-variant-editor';editor.className='pc-variant-editor';
+ let draft=st.visibleTags(group),chosen=new Set(),destination='';
+ const reorder=(a,b)=>{if(a<0||b<0||a>=draft.length||b>=draft.length)return;const [t]=draft.splice(a,1);draft.splice(b,0,t);draw();};
+ function draw(){
+  editor.replaceChildren();
+  const top=document.createElement('div');top.className='pc-section-head';top.innerHTML='<span>상위 태그 정리 · 순서 / 일괄 이동</span>';
+  const all=document.createElement('button');all.type='button';all.className='pc-mini';all.textContent=chosen.size===draft.length&&draft.length?'해제':'전체';all.onclick=()=>{chosen=chosen.size===draft.length?new Set():new Set(draft);draw();};top.append(all);editor.append(top);
+  const list=document.createElement('div');list.className='pc-sort-list';editor.append(list);
+  draft.forEach((tag,i)=>{
+   const row=document.createElement('div');row.className='pc-sort-row';row.dataset.sortIndex=i;
+   const check=document.createElement('input');check.type='checkbox';check.checked=chosen.has(tag);check.setAttribute('aria-label',tag+' 선택');check.onchange=()=>{check.checked?chosen.add(tag):chosen.delete(tag);update();};
+   const label=document.createElement('span');label.textContent=tag;label.className='pc-sort-name';
+   const up=document.createElement('button'),down=document.createElement('button');for(const [b,ic,j] of [[up,'up',i-1],[down,'down',i+1]]){b.type='button';b.className='pc-mini';b.innerHTML=icon(ic,12);b.title=ic==='up'?'위로':'아래로';b.disabled=j<0||j>=draft.length;b.onclick=()=>reorder(i,j);}
+   row.append(check,addVerticalGrip(row,list,reorder),label,up,down);list.append(row);
+  });
+  const select=document.createElement('select');select.setAttribute('aria-label','이동할 그룹');const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='이동할 그룹 선택';select.append(placeholder);
+  for(const g of st.visibleGroups().filter(g=>g.id!==group)){const o=document.createElement('option');o.value=g.id;o.textContent=g.label;select.append(o);}
+  select.value=destination;select.onchange=()=>{destination=select.value;update();};editor.append(select);
+  const actions=document.createElement('div');actions.className='pc-style-actions';const move=document.createElement('button'),save=document.createElement('button'),cancel=document.createElement('button');
+  move.type=save.type=cancel.type='button';move.className='pc-mini pc-batch-move';save.className=cancel.className='pc-mini';save.innerHTML=icon('check');save.title='순서 저장';cancel.innerHTML=icon('x');cancel.title='취소';
+  const update=()=>{move.textContent=chosen.size+'개 이동 →';move.disabled=!chosen.size||!destination;all.textContent=chosen.size===draft.length&&draft.length?'해제':'전체';};
+  function commit(batch){if(!commitParentDraft(mode,defaults,fixed,group,draft,batch?[...chosen]:[],batch?destination:null)){showToast('이동할 곳에 중복 태그가 있거나 목록이 변경됐어요');return;}doSave();editor.remove();refresh();}
+  move.onclick=()=>commit(true);save.onclick=()=>commit(false);cancel.onclick=()=>editor.remove();actions.append(move,save,cancel);const bar=document.createElement('div');bar.className='pc-batch-bar';bar.append(select,actions);editor.insertBefore(bar,list);update();
+ }
+ area.append(editor);draw();editor.scrollIntoView?.({block:'nearest'});
+}
+
 function tagState(mode,defaults,fixed){
  const cfg=p.__PC_GLOBAL_STORE__.config,sfw=mode==='sfw';
  const keys=sfw?{custom:'sfwCustomTags',deleted:'sfwDeletedTags',hidden:'sfwDeletedGroups',groups:'sfwCustomGroups',fav:'sfwFavoriteTags'}:{custom:'customTags',deleted:'deletedTags',hidden:'deletedGroups',groups:'customGroups',fav:'favoriteTags'};
  const custom=cfg[keys.custom]??={},deleted=cfg[keys.deleted]??={},groups=cfg[keys.groups]??=[],hidden=cfg[keys.hidden]??=[];
  cfg.tagVariants??={};const map=cfg.tagVariants[mode]??={};
  const visibleGroups=()=>[...defaults,...groups].filter(g=>!hidden.includes(g.id));
- const visibleTags=id=>[...new Set([...(defaults.some(g=>g.id===id)?(fixed[id]||[]).filter(t=>!(deleted[id]||[]).includes(t)):(groups.find(g=>g.id===id)?.tags||[])),...(custom[id]||[])])];
+ const visibleTags=id=>orderedParentTags(cfg,mode,id,[...(defaults.some(g=>g.id===id)?(fixed[id]||[]).filter(t=>!(deleted[id]||[]).includes(t)):(groups.find(g=>g.id===id)?.tags||[])),...(custom[id]||[])]);
  return {cfg,keys,map,custom,deleted,groups,visibleGroups,visibleTags};
 }
 function syncTagChanges(mode,changes=[]){p.__PC_TAG_SELECTION_SYNC__?.(mode,changes);}
 function cleanTagGroup(mode,group=null,defaults=[],fixed={}){
  const cfg=p.__PC_GLOBAL_STORE__.config;cfg.tagVariants??={};
  const map=cfg.tagVariants[mode]??={};
- if(group===null)cfg.tagVariants[mode]={};
+ if(group===null){cfg.tagVariants[mode]={};if(cfg.parentTagOrder)cfg.parentTagOrder[mode]={};}
  else for(const k of Object.keys(map)){try{if(JSON.parse(k)[0]===group)delete map[k];}catch{}}
+ if(group!==null&&cfg.parentTagOrder?.[mode])delete cfg.parentTagOrder[mode][group];
  const st=tagState(mode,defaults,fixed);st.cfg[st.keys.fav]=(st.cfg[st.keys.fav]||[]).filter(t=>st.visibleGroups().some(g=>st.visibleTags(g.id).includes(t)));
  syncTagChanges(mode);
 }
@@ -88,6 +159,7 @@ function changeParentTag(mode,defaults,fixed,group,tag,toGroup,toTag){
   if(group===toGroup&&tag===toTag)return true;
   if(visibleTags(toGroup).includes(toTag)||map[JSON.stringify([toGroup,toTag])]?.length)return false;
  }
+ const fromOrder=visibleTags(group),toOrder=remove?[]:visibleTags(toGroup);
  const cg=groups.find(g=>g.id===group),baseIndex=cg?.tags?.indexOf(tag)??-1,customIndex=(custom[group]||[]).indexOf(tag);
  if((fixed[group]||[]).includes(tag)){deleted[group]??=[];if(!deleted[group].includes(tag))deleted[group].push(tag);}
  if(cg)cg.tags=(cg.tags||[]).filter(t=>t!==tag);
@@ -101,6 +173,8 @@ function changeParentTag(mode,defaults,fixed,group,tag,toGroup,toTag){
   changes.push({group,tag,toGroup,toTag});
  }
  delete map[fromKey];
+ setParentOrder(cfg,mode,group,fromOrder.flatMap(t=>t===tag?(!remove&&toGroup===group?[toTag]:[]):[t]));
+ if(!remove&&toGroup!==group)setParentOrder(cfg,mode,toGroup,[...toOrder,toTag]);
  if(!visibleGroups().some(g=>visibleTags(g.id).includes(tag)))cfg[keys.fav]=[...new Set((cfg[keys.fav]||[]).flatMap(t=>t===tag?(remove?[]:[toTag]):[t]))];
  syncTagChanges(mode,changes);return true;
 }
@@ -139,18 +213,21 @@ function commitVariantDraft(mode,group,tag,draft,destinations,defaults,fixed){
 function variantEditor(mode,group,tag,refresh,defaults,fixed){
  const area=document.getElementById('scroll-area'),cfg=p.__PC_GLOBAL_STORE__.config;
  const key=JSON.stringify([group,tag]),map=cfg.tagVariants[mode];
- let draft=structuredClone(map[key]||[]);const destinations={};
+ let draft=structuredClone(map[key]||[]);const destinations={},chosen=new Set();let batchDest='';
  const editor=document.createElement('div');editor.className='pc-variant-editor';
  document.getElementById('pc-variant-editor')?.remove();editor.id='pc-variant-editor';area.append(editor);
  function draw(){
   editor.replaceChildren();
   const top=document.createElement('div');top.className='pc-section-head';const label=document.createElement('span');label.textContent=tag+' · Variations';top.append(label);
-  const add=document.createElement('button');add.type='button';add.className='pc-mini';add.innerHTML=icon('plus',14);add.title='Add variation';add.onclick=()=>{draft.push({id:uid(),name:'',prompt:''});draw();editor.querySelectorAll('input')[draft.length-1]?.focus();};top.append(add);editor.append(top);
+  const add=document.createElement('button');add.type='button';add.className='pc-mini';add.innerHTML=icon('plus',14);add.title='Add variation';add.onclick=()=>{draft.push({id:uid(),name:'',prompt:''});draw();editor.querySelectorAll('input[aria-label="Variation name"]')[draft.length-1]?.focus();};
+  const all=document.createElement('button');all.type='button';all.className='pc-mini';all.textContent=chosen.size===draft.length&&draft.length?'해제':'전체';all.onclick=()=>{if(chosen.size===draft.length)chosen.clear();else draft.forEach(v=>chosen.add(v.id));draw();};top.append(all,add);editor.append(top);
   draft.forEach((v,i)=>{
-   const block=document.createElement('div');block.className='pc-variant-edit-row';
+   const block=document.createElement('div');block.className='pc-variant-edit-row';block.dataset.sortIndex=i;
    block.innerHTML='<div class="pc-variant-edit-top"><input aria-label="Variation name" placeholder="하위 태그 이름" maxlength="40" value="'+esc(v.name)+'"><button class="pc-mini" title="Move up">'+icon('up',12)+'</button><button class="pc-mini" title="Move down">'+icon('down',12)+'</button><button class="pc-mini" title="Move to another tag">'+icon('arrow',12)+'</button><button class="pc-mini" title="Delete">'+icon('x',12)+'</button></div><textarea rows="2" placeholder="개별 프롬프트">'+esc(v.prompt)+'</textarea>';
    const [up,down,move,del]=block.querySelectorAll('button');up.disabled=i===0;down.disabled=i===draft.length-1;
    block.querySelector('input').oninput=e=>v.name=e.target.value;
+   const check=document.createElement('input');check.type='checkbox';check.checked=chosen.has(v.id);check.setAttribute('aria-label',v.name+' 선택');check.onchange=()=>{check.checked?chosen.add(v.id):chosen.delete(v.id);updateBatch();};
+   const drag=addVerticalGrip(block,editor,(a,b)=>{const [row]=draft.splice(a,1);draft.splice(b,0,row);draw();});block.querySelector('.pc-variant-edit-top').prepend(check,drag);
    block.querySelector('textarea').oninput=e=>v.prompt=e.target.value;
    const drawDestination=()=>{
     const select=document.createElement('select');select.className='pc-variant-destination';select.setAttribute('aria-label','이동할 상위 태그');
@@ -162,10 +239,19 @@ function variantEditor(mode,group,tag,refresh,defaults,fixed){
    };
    move.onclick=()=>{const el=block.querySelector('.pc-variant-destination');if(el){delete destinations[v.id];el.remove();}else drawDestination();};
    if(destinations[v.id]&&destinations[v.id]!==key)drawDestination();
-   up.onclick=()=>{[draft[i-1],draft[i]]=[draft[i],draft[i-1]];draw();};down.onclick=()=>{[draft[i+1],draft[i]]=[draft[i],draft[i+1]];draw();};del.onclick=()=>{draft.splice(i,1);draw();};editor.append(block);
+   up.onclick=()=>{[draft[i-1],draft[i]]=[draft[i],draft[i-1]];draw();};down.onclick=()=>{[draft[i+1],draft[i]]=[draft[i],draft[i+1]];draw();};del.onclick=()=>{chosen.delete(v.id);delete destinations[v.id];draft.splice(i,1);draw();};editor.append(block);
   });
-  const footer=document.createElement('div');footer.className='pc-style-actions';footer.innerHTML='<button class="pc-mini" title="Cancel">'+icon('x')+'</button><button class="pc-mini" title="Save">'+icon('check')+'</button>';
-  const [cancel,save]=footer.querySelectorAll('button');cancel.onclick=()=>editor.remove();save.onclick=()=>{for(const v of draft){v.name=v.name.trim();v.prompt=v.prompt.trim();}if(draft.some(v=>!v.name||!v.prompt)||new Set(draft.map(v=>v.name)).size!==draft.length){showToast('이름과 프롬프트를 입력하고 중복을 제거하세요');return;}if(!commitVariantDraft(mode,group,tag,draft,destinations,defaults,fixed)){showToast('이동할 곳에 같은 이름이 있거나 태그가 없습니다');return;}doSave();editor.remove();refresh();};editor.append(footer);
+  const select=document.createElement('select');select.setAttribute('aria-label','일괄 이동할 상위 태그');const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent='선택한 태그를 이동할 곳';select.append(placeholder);
+  const state=tagState(mode,defaults,fixed);for(const g of state.visibleGroups())for(const t of state.visibleTags(g.id)){const dest=JSON.stringify([g.id,t]);if(dest===key)continue;const o=document.createElement('option');o.value=dest;o.textContent=g.label+' → '+t;select.append(o);}
+  select.value=batchDest;select.onchange=()=>{batchDest=select.value;updateBatch();};editor.append(select);
+  const footer=document.createElement('div');footer.className='pc-style-actions';footer.innerHTML='<button type="button" class="pc-mini pc-batch-move"></button><button type="button" class="pc-mini" title="Cancel">'+icon('x')+'</button><button type="button" class="pc-mini" title="Save">'+icon('check')+'</button>';
+  const [batch,cancel,save]=footer.querySelectorAll('button');
+  function updateBatch(){batch.textContent=chosen.size+'개 이동 →';batch.disabled=!chosen.size||!batchDest;all.textContent=chosen.size===draft.length&&draft.length?'해제':'전체';}
+  const commit=(moveSelected=false)=>{const result={...destinations};if(moveSelected)for(const id of chosen)result[id]=batchDest;
+   if(!commitVariantDraft(mode,group,tag,draft,result,defaults,fixed)){showToast('이름과 프롬프트를 확인하세요. 이동할 곳에 같은 이름이 있으면 저장되지 않아요.');return;}
+   doSave();editor.remove();refresh();
+  };
+  cancel.onclick=()=>editor.remove();save.onclick=()=>commit();batch.onclick=()=>commit(true);const bar=document.createElement('div');bar.className='pc-batch-bar';bar.append(select,footer);editor.insertBefore(bar,top.nextSibling);updateBatch();
  }
  draw();editor.scrollIntoView?.({block:'nearest'});
 }
@@ -204,6 +290,7 @@ function buildTagImport(config,mode,data,replace,defaults,fixed,update=false){
  const sfw=mode==='sfw',keys=sfw?{custom:'sfwCustomTags',deleted:'sfwDeletedTags',hidden:'sfwDeletedGroups',groups:'sfwCustomGroups',order:'sfwGroupOrder',fav:'sfwFavoriteTags'}:{custom:'customTags',deleted:'deletedTags',hidden:'deletedGroups',groups:'customGroups',order:'tbGroupOrder',fav:'favoriteTags'};
  const draft={};for(const k of Object.values(keys))draft[k]=structuredClone(config[k]??([keys.custom,keys.deleted].includes(k)?{}:[]));
  const variations=structuredClone(config.tagVariants?.[mode]||{});
+ const parentOrder=structuredClone(config.parentTagOrder?.[mode]||{});
  const unique=arr=>[...new Set(arr)];const custom=draft[keys.custom],deleted=draft[keys.deleted],groups=draft[keys.groups],hidden=draft[keys.hidden];
  const idMap=new Map(),incoming=new Map();
  const visible=id=>{const cg=groups.find(g=>g.id===id);return unique([...(defaults.some(g=>g.id===id)?(fixed[id]||[]).filter(t=>!(deleted[id]||[]).includes(t)):(cg?.tags||[])),...(custom[id]||[])]);};
@@ -219,12 +306,13 @@ function buildTagImport(config,mode,data,replace,defaults,fixed,update=false){
   const isDefault=defaults.some(g=>g.id===id),baseFixed=isDefault?(fixed[id]||[]):[],cg=groups.find(g=>g.id===id);
   draft[keys.hidden]=draft[keys.hidden].filter(x=>x!==id);
   if(replace){
+   parentOrder[id]=[...tags];
    if(cg)cg.tags=[];
    deleted[id]=baseFixed.filter(t=>!tags.includes(t));
    custom[id]=tags.filter(t=>!baseFixed.includes(t));
    for(const k of Object.keys(variations)){try{if(JSON.parse(k)[0]===id)delete variations[k];}catch{}}
   }else{
-   const old=visible(id);
+   const old=visible(id);parentOrder[id]=unique([...orderedParentTags(config,mode,id,old),...tags]);
    if(cg)cg.tags=unique(cg.tags||[]);
    deleted[id]=(deleted[id]||[]).filter(t=>!tags.includes(t));
    const merged=unique([...old,...tags]);
@@ -244,7 +332,7 @@ function buildTagImport(config,mode,data,replace,defaults,fixed,update=false){
  }
  // Favorites are independent of importing individual groups. Merge only explicit entries.
  if(Array.isArray(data.favoriteTags))draft[keys.fav]=unique([...draft[keys.fav],...data.favoriteTags.filter(t=>typeof t==='string'&&t.trim()).map(t=>t.trim())]);
- return {draft,variations,count:incoming.size};
+ return {draft,variations,parentOrder,count:incoming.size};
 }
 function openTagImport(mode,replace,defaults,fixed,refresh,update=false){
  const val=prompt((replace?'덮어쓰기':update?'프롬프트 업데이트':'추가')+' 가져오기\n태그 JSON 또는 [그룹명] 형식의 텍스트를 붙여넣으세요.');
@@ -253,7 +341,7 @@ function openTagImport(mode,replace,defaults,fixed,refresh,update=false){
  const commit=()=>{
   try{
    const cfg=p.__PC_GLOBAL_STORE__.config,result=buildTagImport(cfg,mode,data,replace,defaults,fixed,update);
-   Object.assign(cfg,result.draft);cfg.tagVariants??={};cfg.tagVariants[mode]=result.variations;syncTagChanges(mode);
+   Object.assign(cfg,result.draft);cfg.tagVariants??={};cfg.tagVariants[mode]=result.variations;cfg.parentTagOrder??={};cfg.parentTagOrder[mode]=result.parentOrder;syncTagChanges(mode);
    saveStore?.();refresh();showToast(result.count+'개 그룹 '+(replace?'덮어쓰기':update?'업데이트':'추가')+' 완료');
   }catch(e){console.error('[PC] import',e);showToast('가져오기에 실패했어요');}
  };

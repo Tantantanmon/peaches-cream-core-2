@@ -76,7 +76,7 @@ function seedCustomModes(config){
  config.defaultModesSeeded=true;return true;
 }
 const defaultGlobalConfig = {
-  toolbarEnabled:false, theme:"porcelain", customModes:[], stylePrompts:{}, tagVariants:{sfw:{},nsfw:{}},
+  toolbarEnabled:false, theme:"porcelain", customModes:[], stylePrompts:{}, tagVariants:{sfw:{},nsfw:{}}, parentTagOrder:{sfw:{},nsfw:{}},
   customTags:{}, deletedTags:{}, deletedGroups:[], customGroups:[],
   favoriteTags:[], tbGroupOrder:[], recentCombos:[], savedCombos:[],
   sfwCustomTags:{}, sfwDeletedTags:{}, sfwDeletedGroups:[], sfwCustomGroups:[],
@@ -301,7 +301,8 @@ function getVisibleTags(groupId) {
   const custom    = isNsfw() ? (store.config.customTags?.[groupId]||[])     : (store.config.sfwCustomTags?.[groupId]||[]);
   const cg        = isNsfw() ? (store.config.customGroups||[]).find(g => g.id===groupId) : (store.config.sfwCustomGroups||[]).find(g => g.id===groupId);
   const base      = isDefault ? fixed.filter(t => !deleted.includes(t)) : (cg?.tags||[]);
-  return [...base, ...custom];
+  const all=[...new Set([...base,...custom])],order=store.config.parentTagOrder?.[tbMode]?.[groupId]||[];
+  return [...order.filter(t=>all.includes(t)),...all.filter(t=>!order.includes(t))];
 }
 
 function variantKey(group,tag){return JSON.stringify([group,tag]);}
@@ -515,8 +516,8 @@ function renderVariantRow(){
   }
   const add=document.createElement('button');add.type='button';add.className='pc-tb-tag pc-tb-add-tag';add.innerHTML=icon('plus',12);add.title='Add variation';add.setAttribute('aria-label','Add variation '+tag);add.onclick=e=>{e.stopPropagation();pcShowVariantEdit(add,group,tag);};row.append(add);
  }else{
-  for(const v of [null,...variants]){
-   const b=document.createElement('button');b.type='button';b.className='pc-tb-tag';b.textContent=v?.name||'기본';
+  for(const v of variants){
+   const b=document.createElement('button');b.type='button';b.className='pc-tb-tag';b.textContent=v.name;
    b.classList.toggle('active',tbSelected.some(t=>t.tag===tag&&t.group===group&&(t.variantId||null)===(v?.id||null)));
    b.onclick=e=>{e.stopPropagation();if(tbSelected.some(t=>sameTagChoice(t,group,tag,v?.id))){tbSelected=tbSelected.filter(t=>!sameTagChoice(t,group,tag,v?.id));pcHideMiniPopup();renderToolbarTags();renderToolbarSelected();}else pcShowMiniPopup(b,tag,group,v);};row.append(b);
   }
@@ -555,7 +556,7 @@ function updateToolbarTag(group,oldTag,newTag){
  const c=getStore().config, ns=isNsfw(), custom=ns?c.customTags:c.sfwCustomTags, deleted=ns?c.deletedTags:c.sfwDeletedTags, groups=ns?c.customGroups:c.sfwCustomGroups;
  if(newTag!==null){newTag=newTag.trim();if(!newTag||newTag===oldTag||getVisibleTags(group).includes(newTag)||c.tagVariants[tbMode][variantKey(group,newTag)]?.length)return false;}
  if(oldTag!==null&&!getVisibleTags(group).includes(oldTag))return false;
- const cg=groups.find(x=>x.id===group);
+ const oldOrder=getVisibleTags(group);const cg=groups.find(x=>x.id===group);
  const oldCustom=custom[group]||[], fixed=getFixedTags(group);
  if(oldTag!==null){
    if(fixed.includes(oldTag)){deleted[group]??=[];if(!deleted[group].includes(oldTag))deleted[group].push(oldTag);}
@@ -570,6 +571,8 @@ function updateToolbarTag(group,oldTag,newTag){
    const stillExists=getVisibleGroups().some(g=>getVisibleTags(g.id).includes(oldTag));
    if(!stillExists){const k=ns?'favoriteTags':'sfwFavoriteTags';c[k]=[...new Set(c[k].flatMap(t=>t===oldTag?(newTag?[newTag]:[]):[t]))];}
  }
+ c.parentTagOrder??={sfw:{},nsfw:{}};c.parentTagOrder[tbMode]??={};
+ c.parentTagOrder[tbMode][group]=oldTag===null?[...oldOrder,newTag]:oldOrder.flatMap(t=>t===oldTag?(newTag?[newTag]:[]):[t]);
  saveStore();return true;
 }
 function placeTagPopup(popup,el,above=false){
@@ -807,5 +810,5 @@ function registerQuickCommands(){
  eventSource.on(event_types.CHAT_CHANGED,()=>{nativeBusy=false;if(pendingGeneration)finishAction(false);tbSelected=[];expandedTag=null;tbEditMode=false;tbMode='sfw';activeModes.clear();activeStyles.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  clearAction();refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.10 loaded');
+ console.log('[PC] v4.0.11 loaded');
 })();
