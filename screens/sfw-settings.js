@@ -53,6 +53,7 @@ export function render() {
       <div class="tbs-menu" id="sfw-menu">
         <div class="tbs-menu-item" id="sfw-menu-export"><span>↑</span><span>설정 내보내기</span></div>
         <div class="tbs-menu-item" id="sfw-menu-import"><span>↓</span><span>추가 가져오기</span></div>
+        <div class="tbs-menu-item" id="sfw-menu-update"><span>↻</span><span>프롬프트 업데이트 가져오기</span></div>
         <div class="tbs-menu-item" id="sfw-menu-overwrite"><span>↻</span><span>덮어쓰기 가져오기</span></div>
         <div class="tbs-menu-divider"></div>
         <div class="tbs-menu-item danger" id="sfw-menu-reset"><span>↻</span><span>전체 초기화</span></div>
@@ -83,10 +84,10 @@ export function render() {
     const json=JSON.stringify(data,null,2); if(navigator.clipboard?.writeText) navigator.clipboard.writeText(json).then(()=>showToast('클립보드에 복사됨 ✓')).catch(()=>prompt('JSON 복사',json)); else prompt('JSON 복사',json);
   };
 
-  for(const [id,replace] of [['sfw-menu-import',false],['sfw-menu-overwrite',true]]){
+  for(const [id,replace,update] of [['sfw-menu-import',false,false],['sfw-menu-update',false,true],['sfw-menu-overwrite',true,false]]){
     document.getElementById(id).onclick=()=>{
       sfwToggleMenu(false);
-      openTagImport('sfw',replace,SFW_DEFAULT_GROUPS,{},()=>{sfwRenderSidebar();sfwRenderTags();});
+      openTagImport('sfw',replace,SFW_DEFAULT_GROUPS,{},()=>{sfwRenderSidebar();sfwRenderTags();},update);
     };
   }
 
@@ -101,6 +102,7 @@ export function render() {
       gs2.config.sfwCustomGroups  = [];
       gs2.config.sfwGroupOrder    = [];
       gs2.config.sfwFavoriteTags  = [];
+      cleanTagGroup('sfw',null,SFW_DEFAULT_GROUPS,{});
       if (saveStore) saveStore();
       sfwActiveGroup = 'daily';
       showToast('초기화됐어요');
@@ -117,6 +119,7 @@ export function render() {
       if (isDefault) { if (!gs2.config.sfwDeletedGroups.includes(sfwActiveGroup)) gs2.config.sfwDeletedGroups.push(sfwActiveGroup); }
       else { gs2.config.sfwCustomGroups = gs2.config.sfwCustomGroups.filter(g => g.id!==sfwActiveGroup); }
       gs2.config.sfwGroupOrder = (gs2.config.sfwGroupOrder||[]).filter(id => id!==sfwActiveGroup);
+      delete gs2.config.sfwCustomTags[sfwActiveGroup];delete gs2.config.sfwDeletedTags[sfwActiveGroup];cleanTagGroup('sfw',sfwActiveGroup,SFW_DEFAULT_GROUPS,{});
       if (saveStore) saveStore();
       const visible = sfwGetOrderedGroups(gs2);
       sfwActiveGroup = visible[0]?.id || 'daily';
@@ -138,6 +141,8 @@ export function render() {
       if (!gs2) return;
       gs2.config.sfwDeletedTags[sfwActiveGroup] = [];
       gs2.config.sfwCustomTags[sfwActiveGroup]  = [];
+      const cg=gs2.config.sfwCustomGroups.find(g=>g.id===sfwActiveGroup);if(cg)cg.tags=[];
+      cleanTagGroup('sfw',sfwActiveGroup,SFW_DEFAULT_GROUPS,{});
       if (saveStore) saveStore();
       showToast('초기화됐어요'); sfwRenderTags();
     }});
@@ -248,12 +253,10 @@ function sfwRenderTags() {
     };
     const xBtn=document.createElement('span'); xBtn.className='tbs-tag-x'; xBtn.textContent='×';
     xBtn.onclick=()=>{
-      gs.config.sfwFavoriteTags=(gs.config.sfwFavoriteTags||[]).filter(t=>t!==tag);
-      if (i<base.length) { if (!gs.config.sfwDeletedTags[sfwActiveGroup]) gs.config.sfwDeletedTags[sfwActiveGroup]=[]; gs.config.sfwDeletedTags[sfwActiveGroup].push(tag); }
-      else { gs.config.sfwCustomTags[sfwActiveGroup]=(gs.config.sfwCustomTags[sfwActiveGroup]||[]).filter(t=>t!==tag); if(cg) cg.tags=cg.tags.filter(t=>t!==tag); }
+      if(!changeParentTag('sfw',SFW_DEFAULT_GROUPS,{},sfwActiveGroup,tag,null,null))return;
       if (saveStore) saveStore(); sfwRenderTags();
     };
-    chip.appendChild(label); if(sfwActiveGroup!=='__fav__')chip.appendChild(variantSettingsButton('sfw',sfwActiveGroup,tag,sfwRenderTags)); chip.appendChild(fav); chip.appendChild(xBtn);
+    chip.appendChild(label); if(sfwActiveGroup!=='__fav__'){chip.appendChild(variantSettingsButton('sfw',sfwActiveGroup,tag,sfwRenderTags,SFW_DEFAULT_GROUPS,{}));chip.appendChild(tagManageButton('sfw',SFW_DEFAULT_GROUPS,{},sfwActiveGroup,tag,sfwRenderTags));} chip.appendChild(fav); chip.appendChild(xBtn);
     wrap.appendChild(chip);
   });
 

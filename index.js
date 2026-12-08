@@ -60,6 +60,21 @@ const DEFAULT_STYLES = [
     "nsfw": "In existing adult romantic moments, preserve the character’s distinctive vocabulary, wit, bluntness, pride, awkwardness and emotional vulnerability especially carefully. Draw on established shared memories and relationship dynamics; avoid interchangeable romantic clichés, repetitive exclamations and generic flirtation. Let silence, hesitation, unexpected humor and candid non-graphic dialogue carry the emotional beat; never invent shared history."
   }
 ];
+const DEFAULT_CUSTOM_MODES = [
+ {id:'pc-default-hours',name:'몇 시간 후',icon:'sun',displayType:'text',scope:'both',prompt:'Advance the story by a few hours to the next meaningful moment. Briefly summarize what happened during the intervening time, maintaining continuity with the current situation. Establish the new scene naturally. Do not write dialogue or decide significant actions for {{user}}.'},
+ {id:'pc-default-days',name:'3일 후',icon:'moon',displayType:'text',scope:'both',prompt:'Advance the story by three days. Describe relevant events and developments during the intervening days. Create a believable and imaginative reason for {{char}} and {{user}} to meet again, and establish the next scene. Do not write dialogue or decide significant actions for {{user}}.'},
+ {id:'pc-default-independent',name:'독립 행동',icon:'leaf',displayType:'text',scope:'both',prompt:'Allow {{char}} to live and act independently of {{user}}. Depict their personal responsibilities, work, hobbies, friendships, social encounters, and private concerns according to their established personality and background. Develop events beyond their relationship with {{user}}, without artificially forcing an encounter or constantly redirecting their thoughts toward {{user}}.'},
+ {id:'pc-default-event',name:'새로운 사건',icon:'star',displayType:'text',scope:'both',prompt:"Introduce an original and believable event that develops naturally from the established setting, supporting characters, or unresolved circumstances. Let {{char}} respond proactively according to their personality and motivations. Create fresh narrative possibilities without forcing an arbitrary crisis or deciding {{user}}'s response."}
+];
+function seedCustomModes(config){
+ if(config.defaultModesSeeded)return false;
+ config.customModes=Array.isArray(config.customModes)?config.customModes:[];
+ for(const m of DEFAULT_CUSTOM_MODES){
+  if(config.customModes.length>=4)break;
+  if(!config.customModes.some(x=>x.id===m.id||String(x.name).replace(/\s/g,'')===m.name.replace(/\s/g,'')))config.customModes.push(structuredClone(m));
+ }
+ config.defaultModesSeeded=true;return true;
+}
 const defaultGlobalConfig = {
   toolbarEnabled:false, theme:"porcelain", customModes:[], stylePrompts:{}, tagVariants:{sfw:{},nsfw:{}},
   customTags:{}, deletedTags:{}, deletedGroups:[], customGroups:[],
@@ -77,12 +92,14 @@ function getStore() {
   for (const [k,v] of Object.entries(defaultGlobalConfig)) if(s.config[k]===undefined) s.config[k]=structuredClone(v);
   if (!['porcelain','sage','mist','black'].includes(s.config.theme)) s.config.theme='porcelain';
   for(const k of ['emotions','psstPrompt','promptRevision']) delete s.config[k];
+  const modesSeeded=seedCustomModes(s.config);
   for(const m of s.config.customModes) if(!m.displayType)m.displayType='icon';
   s.config.tagVariants.sfw ||= {};s.config.tagVariants.nsfw ||= {};
   s.recentByCharacter ||= {};
 
   s.version=DATA_VERSION;
   for(const k of ['maxTokens','condomState','soundMode','sceneMode','favoriteTabEnabled','sfwFavoriteTabEnabled']) delete s.config[k];
+  if(modesSeeded)ctx().saveSettingsDebounced?.();
   return s;
 }
 function getCharStore(){
@@ -126,7 +143,7 @@ function persistentReady(){
 }
 
 function getActiveModePrompts(){
- return getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>String(m.prompt??'').trim()).filter(Boolean);
+ return getStore().config.customModes.filter(m=>activeModes.has(m.id)&&(m.scope==='both'||m.scope===tbMode)).map(m=>String(m.prompt??'').trim().replace(/\{\{char\}\}/gi,()=>getCurrentCharName()).replace(/\{\{user\}\}/gi,()=>getCurrentUserName())).filter(Boolean);
 }
 const activeByCharacter=new Map();
 function activeDirectives(){
@@ -290,6 +307,25 @@ function getVisibleTags(groupId) {
 function variantKey(group,tag){return JSON.stringify([group,tag]);}
 function getVariants(group,tag,mode=tbMode){return getStore().config.tagVariants[mode]?.[variantKey(group,tag)]||[];}
 function displayTag(t){return t.variantName?t.tag+' · '+t.variantName:t.tag;}
+function sameTagChoice(x,group,tag,id){return x.group===group&&x.tag===tag&&(x.variantId||null)===(id||null);}
+function parentLabel(group,tag){const selected=tbSelected.filter(x=>x.group===group&&x.tag===tag);return selected.length>1?tag+' · '+selected.length:displayTag(selected[0]||{tag});}
+function updateTagSelection(mode,changes=[]){
+ if(mode!==tbMode)return;
+ for(const c of changes){
+  tbSelected=tbSelected.map(t=>t.group===c.group&&t.tag===c.tag&&(!c.id||t.variantId===c.id)?{...t,group:c.toGroup,tag:c.toTag}:t);
+  if(!c.id&&expandedTag?.group===c.group&&expandedTag.tag===c.tag)expandedTag={group:c.toGroup,tag:c.toTag};
+ }
+ const groups=getVisibleGroups();
+ tbSelected=tbSelected.flatMap(t=>{
+  if(t.group==='__fav__')return getFavTags().includes(t.tag)?[t]:[];
+  if(!groups.some(g=>g.id===t.group)||!getVisibleTags(t.group).includes(t.tag))return [];
+  if(!t.variantId&&!t.variantName)return [t];
+  const v=getVariants(t.group,t.tag).find(x=>x.id===t.variantId)||getVariants(t.group,t.tag).find(x=>x.name===t.variantName);
+  return v?[{...t,variantId:v.id,variantName:v.name,variantPrompt:v.prompt}]:[];
+ });
+ if(expandedTag&&(!groups.some(g=>g.id===expandedTag.group)||!getVisibleTags(expandedTag.group).includes(expandedTag.tag)))expandedTag=null;
+}
+
 function getRecentCharacterKey(){
  const c=ctx(),char=c?.characters?.[c?.characterId];
  const avatar=char?.avatar||char?.filename;
@@ -422,7 +458,7 @@ function renderFavPane() {
       const el=document.createElement('div'); el.className='pc-tb-tag fav-tag'+(tbSelected.some(x=>x.tag===tag&&x.group==='__fav__')?' active':'');
       const lb=document.createElement('span'); const sourceGroup=getVisibleGroups().find(g=>getVisibleTags(g.id).includes(tag)&&getVariants(g.id,tag).length)?.id;
       if(sourceGroup&&tbSelected.some(x=>x.tag===tag&&x.group===sourceGroup))el.classList.add('active');
-      lb.textContent=displayTag(tbSelected.find(x=>x.tag===tag&&(x.group==='__fav__'||x.group===sourceGroup))||{tag});
+      lb.textContent=parentLabel(sourceGroup||'__fav__',tag);
       if(sourceGroup){const arrow=document.createElement('span');arrow.innerHTML=icon('down',10);el.append(arrow);}
       const xBtn=document.createElement('span'); xBtn.className='pc-tb-tag-x'; xBtn.textContent='×';
       xBtn.onclick=(e)=>{ e.stopPropagation(); if(isNsfw()) store.config.favoriteTags.splice(i,1); else store.config.sfwFavoriteTags.splice(i,1); saveStore(); renderFavPane(); };
@@ -449,7 +485,7 @@ function renderToolbarTags() {
    const selected=tbSelected.some(x=>x.tag===tag&&x.group===group);
    const el=document.createElement(tbEditMode?'div':'button');if(!tbEditMode)el.type='button';
    el.className='pc-tb-tag'+(selected?' active':'')+(tbEditMode?' editing':'');
-   const label=document.createElement('span');label.textContent=displayTag(tbSelected.find(x=>x.tag===tag&&x.group===group)||{tag});el.append(label);
+   const label=document.createElement('span');label.textContent=parentLabel(group,tag);el.append(label);
    const variations=getVariants(group,tag);if(variations.length&&!tbEditMode){const arrow=document.createElement('span');arrow.innerHTML=icon(expandedTag?.tag===tag&&expandedTag.group===group?'up':'down',10);el.append(arrow);}
    if(tbEditMode){
      const expand=document.createElement('button');expand.type='button';expand.className='pc-tb-edit-action';expand.innerHTML=icon(expandedTag?.tag===tag&&expandedTag.group===group?'up':'down',12);expand.title='Edit variations';expand.setAttribute('aria-label','Edit variations '+tag);expand.onclick=e=>{e.stopPropagation();pcHideMiniPopup();expandedTag=expandedTag?.tag===tag&&expandedTag.group===group?null:{tag,group};renderToolbarTags();};el.append(expand);
@@ -482,7 +518,7 @@ function renderVariantRow(){
   for(const v of [null,...variants]){
    const b=document.createElement('button');b.type='button';b.className='pc-tb-tag';b.textContent=v?.name||'기본';
    b.classList.toggle('active',tbSelected.some(t=>t.tag===tag&&t.group===group&&(t.variantId||null)===(v?.id||null)));
-   b.onclick=e=>{e.stopPropagation();pcShowMiniPopup(b,tag,group,v);};row.append(b);
+   b.onclick=e=>{e.stopPropagation();if(tbSelected.some(t=>sameTagChoice(t,group,tag,v?.id))){tbSelected=tbSelected.filter(t=>!sameTagChoice(t,group,tag,v?.id));pcHideMiniPopup();renderToolbarTags();renderToolbarSelected();}else pcShowMiniPopup(b,tag,group,v);};row.append(b);
   }
  }
  document.getElementById('pc-tb-tag-area')?.after(row);
@@ -517,7 +553,7 @@ function pcShowVariantEdit(anchor,group,tag,variant=null,remove=false){
 }
 function updateToolbarTag(group,oldTag,newTag){
  const c=getStore().config, ns=isNsfw(), custom=ns?c.customTags:c.sfwCustomTags, deleted=ns?c.deletedTags:c.sfwDeletedTags, groups=ns?c.customGroups:c.sfwCustomGroups;
- if(newTag!==null){newTag=newTag.trim();if(!newTag||newTag===oldTag||getVisibleTags(group).includes(newTag))return false;}
+ if(newTag!==null){newTag=newTag.trim();if(!newTag||newTag===oldTag||getVisibleTags(group).includes(newTag)||c.tagVariants[tbMode][variantKey(group,newTag)]?.length)return false;}
  if(oldTag!==null&&!getVisibleTags(group).includes(oldTag))return false;
  const cg=groups.find(x=>x.id===group);
  const oldCustom=custom[group]||[], fixed=getFixedTags(group);
@@ -560,7 +596,7 @@ function pcShowMiniPopup(el, tag, group, variant=null) {
   const popup=document.createElement('div'); popup.id='pc-tb-mini-popup'; popup.className='pc-tb-mini-popup show';popup.style.position='fixed';
   ROLE_OPTIONS.forEach(r=>{
     const btn=document.createElement('button'); btn.type='button';btn.className='pc-tb-mini-role'; btn.innerHTML=roleIcon(r.id); btn.title=r.label; btn.setAttribute('aria-label',r.label);
-    btn.onclick=(ev)=>{ ev.stopPropagation(); tbSelected=tbSelected.filter(x=>x.tag!==tag||x.group!==group);tbSelected.push({tag,group,role:r.id,...(variant?{variantId:variant.id,variantName:variant.name,variantPrompt:variant.prompt}:{})}); expandedTag=null;pcHideMiniPopup(); renderToolbarTags(); renderToolbarSelected(); };
+    btn.onclick=(ev)=>{ ev.stopPropagation(); tbSelected=tbSelected.filter(x=>!sameTagChoice(x,group,tag,variant?.id));tbSelected.push({tag,group,role:r.id,...(variant?{variantId:variant.id,variantName:variant.name,variantPrompt:variant.prompt}:{})}); pcHideMiniPopup(); renderToolbarTags(); renderToolbarSelected(); };
     popup.appendChild(btn);
   });
   placeTagPopup(popup,el);
@@ -717,7 +753,7 @@ function openMainHub(screen='home'){
   __PC_SAVE__:saveStore,__PC_REFRESH_PROMPT__:refreshPrompt,
   __PC_TOOLBAR_TOGGLE__:window.__PC_TOOLBAR_TOGGLE__,__PC_ICON__:icon,__PC_UID__:uid,
   __PC_DIRECTIVE_STATE__:directiveState,__PC_DIRECTIVE_CHANGE__:directiveChange,__PC_THEME__:setTheme,
-  __PC_STYLE_DEFAULTS__:DEFAULT_STYLES,__PC_SCREEN__:screen,__PC_RESIZE__:(height)=>{if(Number.isFinite(height)&&height>0){wantedHeight=height;resize();}},
+  __PC_STYLE_DEFAULTS__:DEFAULT_STYLES,__PC_TAG_SELECTION_SYNC__:updateTagSelection,__PC_SCREEN__:screen,__PC_RESIZE__:(height)=>{if(Number.isFinite(height)&&height>0){wantedHeight=height;resize();}},
  };
  const supportsDialog=typeof HTMLDialogElement!=='undefined'&&typeof HTMLDialogElement.prototype.showModal==='function';
  const overlay=document.createElement(supportsDialog?'dialog':'div');overlay.id=POPUP_ID;
@@ -771,5 +807,5 @@ function registerQuickCommands(){
  eventSource.on(event_types.CHAT_CHANGED,()=>{nativeBusy=false;if(pendingGeneration)finishAction(false);tbSelected=[];expandedTag=null;tbEditMode=false;tbMode='sfw';activeModes.clear();activeStyles.clear();const inp=document.getElementById('pc-tb-input');if(inp)inp.value='';if(window.__PC_IFRAME__)closeMainHub();refreshPrompt();renderToolbar();});
  for(const key of ['PERSONA_CHANGED','CHARACTER_SELECTED'])if(event_types[key])eventSource.on(event_types[key],refreshPrompt);
  clearAction();refreshPrompt();renderToolbar();saveStore();
- console.log('[PC] v4.0.9 loaded');
+ console.log('[PC] v4.0.10 loaded');
 })();

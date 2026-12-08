@@ -161,3 +161,5 @@ input::placeholder,textarea::placeholder{font-size:11px;color:var(--text-hint);o
 .pc-variant-edit-top .pc-mini{flex:none}
 .pc-options[hidden]{display:none!important}
 .pc-mode-letter{font-size:12px;color:var(--muted)}
+.pc-variant-editor select{max-width:100%;width:100%;min-width:0}
+.pc-variant-edit-top .pc-mini{min-width:24px;min-height:28px}

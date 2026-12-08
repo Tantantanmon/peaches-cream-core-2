@@ -83,6 +83,7 @@ export function render() {
           <span class="tbs-menu-item-icon">↓</span>
           <span>추가 가져오기</span>
         </div>
+        <div class="tbs-menu-item" id="tbs-menu-update"><span>↻</span><span>프롬프트 업데이트 가져오기</span></div>
         <div class="tbs-menu-item" id="tbs-menu-overwrite"><span class="tbs-menu-item-icon">↻</span><span>덮어쓰기 가져오기</span></div>
         <div class="tbs-menu-divider"></div>
         <div class="tbs-menu-item danger" id="tbs-menu-reset">
@@ -175,10 +176,10 @@ export function render() {
   };
 
   // import
-  for(const [id,replace] of [['tbs-menu-import',false],['tbs-menu-overwrite',true]]){
+  for(const [id,replace,update] of [['tbs-menu-import',false,false],['tbs-menu-update',false,true],['tbs-menu-overwrite',true,false]]){
     document.getElementById(id).onclick=()=>{
       tbsToggleMenu(false);
-      openTagImport('nsfw',replace,TB_DEFAULT_GROUPS,TB_FIXED,()=>{renderSidebar();renderTags();});
+      openTagImport('nsfw',replace,TB_DEFAULT_GROUPS,TB_FIXED,()=>{renderSidebar();renderTags();},update);
     };
   }
 
@@ -199,6 +200,7 @@ export function render() {
         gs.config.tbGroupOrder   = [];
         gs.config.customTags     = { sfw:[], mood:[], foreplay:[], position:[], action:[], finish:[], orgasm:[], fetish:[] };
         gs.config.favoriteTags   = [];
+        cleanTagGroup('nsfw',null,TB_DEFAULT_GROUPS,TB_FIXED);
         if (saveStore) saveStore();
         tbsActiveGroup = 'sfw';
         showToast('전체 초기화됐어요');
@@ -228,6 +230,7 @@ export function render() {
         }
         // 순서 배열에서도 제거
         gs.config.tbGroupOrder = (gs.config.tbGroupOrder || []).filter(id => id !== tbsActiveGroup);
+        delete gs.config.customTags[tbsActiveGroup];delete gs.config.deletedTags[tbsActiveGroup];cleanTagGroup('nsfw',tbsActiveGroup,TB_DEFAULT_GROUPS,TB_FIXED);
         if (saveStore) saveStore();
         const visible = getOrderedGroups(gs);
         if (visible.length > 0) tbsActiveGroup = visible[0].id;
@@ -266,6 +269,7 @@ export function render() {
           const cg = gs.config.customGroups.find(g => g.id === tbsActiveGroup);
           if (cg) cg.tags = [];
         }
+        cleanTagGroup('nsfw',tbsActiveGroup,TB_DEFAULT_GROUPS,TB_FIXED);
         if (saveStore) saveStore();
         showToast('초기화됐어요');
         renderTags();
@@ -429,23 +433,12 @@ function renderTags() {
         renderTags();
         return;
       }
-      // 일반 탭에서 삭제 — favoriteTags에서도 동시 제거
-      gs.config.favoriteTags = (gs.config.favoriteTags || []).filter(t => t !== tag);
-      if (i < baseTags.length) {
-        if (isDefault) {
-          if (!gs.config.deletedTags[tbsActiveGroup]) gs.config.deletedTags[tbsActiveGroup] = [];
-          gs.config.deletedTags[tbsActiveGroup].push(tag);
-        } else {
-          if (customGroup) customGroup.tags = customGroup.tags.filter(t => t !== tag);
-        }
-      } else {
-        gs.config.customTags[tbsActiveGroup] = (gs.config.customTags[tbsActiveGroup] || []).filter(t => t !== tag);
-      }
+      if(!changeParentTag('nsfw',TB_DEFAULT_GROUPS,TB_FIXED,tbsActiveGroup,tag,null,null))return;
       if (saveStore) saveStore();
       renderTags();
     };
 
-    chip.appendChild(label); if(tbsActiveGroup!=='__fav__')chip.appendChild(variantSettingsButton('nsfw',tbsActiveGroup,tag,renderTags));
+    chip.appendChild(label); if(tbsActiveGroup!=='__fav__'){chip.appendChild(variantSettingsButton('nsfw',tbsActiveGroup,tag,renderTags,TB_DEFAULT_GROUPS,TB_FIXED));chip.appendChild(tagManageButton('nsfw',TB_DEFAULT_GROUPS,TB_FIXED,tbsActiveGroup,tag,renderTags));}
     chip.appendChild(fav);
     chip.appendChild(xBtn);
     wrap.appendChild(chip);
